@@ -7,4 +7,10 @@
     <string name="w_train_desc">Dewsbury to Leeds: book in Uber or see train times</string>
     <string name="lock_wp_label">Fogtone weather</string>
     <string name="lock_wp_desc">A lock screen that changes with the weather, in your Fogtone colours</string>
+    <string name="w_shop_amazon_label">Shopping · Amazon</string>
+    <string name="w_shop_amazon_desc">Search Amazon and jump to your orders</string>
+    <string name="w_shop_aliexpress_label">Shopping · AliExpress</string>
+    <string name="w_shop_aliexpress_desc">Search AliExpress and jump to your orders</string>
+    <string name="w_shop_temu_label">Shopping · Temu</string>
+    <string name="w_shop_temu_desc">Search Temu and jump to your orders</string>
 </resources>

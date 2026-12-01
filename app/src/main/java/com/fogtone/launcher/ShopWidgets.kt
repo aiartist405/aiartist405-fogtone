@@ -1,0 +1,196 @@
+package com.fogtone.launcher
+
+import android.app.Activity
+import android.app.PendingIntent
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProvider
+import android.content.Context
+import android.content.Intent
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.os.Bundle
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.RemoteViews
+import android.widget.TextView
+import java.net.URLEncoder
+
+/** Black-and-gold shopping widgets: a search box and three quick links for each shop. */
+object Shops {
+    class Link(val label: String, val icon: Int, val url: String?)
+    class Shop(val id: String, val name: String, val pkg: String, val home: String, val search: (String) -> String, val links: List<Link>)
+
+    val ALL = listOf(
+        Shop(
+            "amazon", "Amazon", "com.amazon.mShop.android.shopping", "https://www.amazon.co.uk/",
+            { q -> "https://www.amazon.co.uk/s?k=" + URLEncoder.encode(q, "UTF-8") },
+            listOf(
+                Link("Orders", R.drawable.ic_s_box, "https://www.amazon.co.uk/gp/your-account/order-history"),
+                Link("Wishlist", R.drawable.sym_heart, "https://www.amazon.co.uk/hz/wishlist/ls"),
+                Link("Deals", R.drawable.ic_s_tag, "https://www.amazon.co.uk/deals")
+            )
+        ),
+        Shop(
+            "aliexpress", "AliExpress", "com.alibaba.aliexpresshd", "https://www.aliexpress.com/",
+            { q -> "https://www.aliexpress.com/w/wholesale-" + URLEncoder.encode(q.replace(' ', '-'), "UTF-8") + ".html" },
+            listOf(
+                Link("Orders", R.drawable.ic_s_box, "https://www.aliexpress.com/p/order/index.html"),
+                Link("Wishlist", R.drawable.sym_heart, "https://www.aliexpress.com/p/wish-manage/index.html"),
+                Link("Cart", R.drawable.sym_cart, "https://www.aliexpress.com/p/shoppingcart/index.html")
+            )
+        ),
+        Shop(
+            "temu", "Temu", "com.einnovation.temu", "https://www.temu.com/",
+            { q -> "https://www.temu.com/search_result.html?search_key=" + URLEncoder.encode(q, "UTF-8") },
+            listOf(
+                Link("Orders", R.drawable.ic_s_box, "https://www.temu.com/bgt_orders.html"),
+                Link("Cart", R.drawable.sym_cart, "https://www.temu.com/shopping_cart.html"),
+                Link("Browse", R.drawable.sym_bag, null) // just opens the app
+            )
+        )
+    )
+
+    fun byId(id: String?) = ALL.firstOrNull { it.id == id } ?: ALL[0]
+
+    /** Opens a page in the shop's app if it's installed, otherwise in Brave or the browser. */
+    fun open(ctx: Context, shop: Shop, url: String?) {
+        val flags = Intent.FLAG_ACTIVITY_NEW_TASK
+        fun tryStart(i: Intent) = try { ctx.startActivity(i.addFlags(flags)); true } catch (e: Exception) { false }
+        if (url == null) {
+            ctx.packageManager.getLaunchIntentForPackage(shop.pkg)?.let { if (tryStart(it)) return }
+        } else {
+            if (tryStart(Intent(Intent.ACTION_VIEW, Uri.parse(url)).setPackage(shop.pkg))) return
+        }
+        val u = Uri.parse(url ?: shop.home)
+        if (!tryStart(Intent(Intent.ACTION_VIEW, u).setPackage("com.brave.browser"))) tryStart(Intent(Intent.ACTION_VIEW, u))
+    }
+
+    fun update(ctx: Context, m: AppWidgetManager, ids: IntArray, shop: Shop) {
+        val v = RemoteViews(ctx.packageName, R.layout.widget_shop)
+        v.setTextViewText(R.id.s_store, shop.name.uppercase())
+        v.setTextViewText(R.id.s_title, "Search ${shop.name}")
+        v.setTextViewText(R.id.s_sub, "Tap to search ${shop.name}")
+        val base = shop.id.hashCode() and 0xFFFF
+        v.setOnClickPendingIntent(R.id.s_search, pending(ctx, base, shop, "search"))
+        val tiles = intArrayOf(R.id.s_t0, R.id.s_t1, R.id.s_t2)
+        val icons = intArrayOf(R.id.s_i0, R.id.s_i1, R.id.s_i2)
+        val labels = intArrayOf(R.id.s_l0, R.id.s_l1, R.id.s_l2)
+        shop.links.forEachIndexed { i, l ->
+            v.setImageViewResource(icons[i], l.icon)
+            v.setTextViewText(labels[i], l.label)
+            v.setOnClickPendingIntent(tiles[i], pending(ctx, base + i + 1, shop, "link$i"))
+        }
+        for (id in ids) m.updateAppWidget(id, v)
+    }
+
+    /** Every tap goes through a tiny activity (Android 12+ only lets widgets open apps that way). */
+    private fun pending(ctx: Context, code: Int, shop: Shop, what: String): PendingIntent =
+        PendingIntent.getActivity(
+            ctx, code,
+            Intent(ctx, ShopSearchActivity::class.java).setData(Uri.parse("fogtone://shop/${shop.id}/$what"))
+                .putExtra("shop", shop.id).putExtra("what", what).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+}
+
+class ShopAmazonWidget : AppWidgetProvider() {
+    override fun onUpdate(ctx: Context, m: AppWidgetManager, ids: IntArray) = Shops.update(ctx, m, ids, Shops.byId("amazon"))
+}
+
+class ShopAliWidget : AppWidgetProvider() {
+    override fun onUpdate(ctx: Context, m: AppWidgetManager, ids: IntArray) = Shops.update(ctx, m, ids, Shops.byId("aliexpress"))
+}
+
+class ShopTemuWidget : AppWidgetProvider() {
+    override fun onUpdate(ctx: Context, m: AppWidgetManager, ids: IntArray) = Shops.update(ctx, m, ids, Shops.byId("temu"))
+}
+
+/** A small gold search bar (widgets can't take typing), or a straight hop to a link. */
+class ShopSearchActivity : Activity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val shop = Shops.byId(intent.getStringExtra("shop"))
+        val what = intent.getStringExtra("what") ?: "search"
+        if (what.startsWith("link")) {
+            val i = what.removePrefix("link").toIntOrNull() ?: 0
+            Shops.open(this, shop, shop.links.getOrNull(i)?.url)
+            finish()
+            return
+        }
+        val d = resources.displayMetrics.density
+        fun dp(v: Int) = (v * d).toInt()
+        val gold = 0xFFD9B26A.toInt()
+
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(16), dp(18), dp(18))
+            background = GradientDrawable().apply { setColor(0xFF121212.toInt()); cornerRadius = dp(24).toFloat(); setStroke(dp(1), 0x33FFFFFF) }
+        }
+        box.addView(TextView(this).apply {
+            text = shop.name.uppercase()
+            setTextColor(gold); textSize = 13f; letterSpacing = 0.12f
+            typeface = Typeface.DEFAULT_BOLD
+        })
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(14), 0, dp(6), 0)
+            background = GradientDrawable().apply { setColor(0xFF232323.toInt()); cornerRadius = dp(16).toFloat() }
+        }
+        row.addView(ImageView(this).apply { setImageResource(R.drawable.ic_s_search); setColorFilter(gold) }, LinearLayout.LayoutParams(dp(20), dp(20)))
+        val input = EditText(this).apply {
+            hint = "Search ${shop.name}"
+            setHintTextColor(0x80FFFFFF.toInt())
+            setTextColor(Color.WHITE)
+            textSize = 17f
+            background = null
+            isSingleLine = true
+            imeOptions = EditorInfo.IME_ACTION_SEARCH
+            setPadding(dp(12), dp(14), dp(8), dp(14))
+        }
+        row.addView(input, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        val go = TextView(this).apply {
+            text = "Go"
+            setTextColor(0xFF121212.toInt()); textSize = 15f; typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setPadding(dp(16), dp(9), dp(16), dp(9))
+            background = GradientDrawable().apply { setColor(gold); cornerRadius = dp(14).toFloat() }
+        }
+        row.addView(go)
+        box.addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(12) })
+        box.addView(TextView(this).apply {
+            text = "Or open ${shop.name}"
+            setTextColor(0x99FFFFFF.toInt()); textSize = 13f
+            setPadding(dp(4), dp(14), 0, 0)
+            setOnClickListener { Shops.open(this@ShopSearchActivity, shop, null); finish() }
+        })
+
+        fun submit() {
+            val q = input.text.toString().trim()
+            Shops.open(this, shop, if (q.isEmpty()) null else shop.search(q))
+            finish()
+        }
+        go.setOnClickListener { submit() }
+        input.setOnEditorActionListener { _, action, ev ->
+            if (action == EditorInfo.IME_ACTION_SEARCH || ev?.keyCode == KeyEvent.KEYCODE_ENTER) { submit(); true } else false
+        }
+
+        setContentView(box)
+        window.setBackgroundDrawableResource(android.R.color.transparent)
+        window.setLayout((resources.displayMetrics.widthPixels * 0.92f).toInt(), WindowManager.LayoutParams.WRAP_CONTENT)
+        window.setGravity(Gravity.TOP)
+        window.attributes = window.attributes.apply { y = dp(80) }
+        input.requestFocus()
+        input.postDelayed({
+            (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(input, InputMethodManager.SHOW_IMPLICIT)
+        }, 150)
+    }
+}

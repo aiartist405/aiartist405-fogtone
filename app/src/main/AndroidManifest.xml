@@ -17,6 +17,9 @@
             <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
         </intent>
         <package android:name="com.ubercab" />
+        <package android:name="com.amazon.mShop.android.shopping" />
+        <package android:name="com.alibaba.aliexpresshd" />
+        <package android:name="com.einnovation.temu" />
         <package android:name="com.brave.browser" />
     </queries>
 
@@ -76,6 +79,34 @@
             </intent-filter>
             <meta-data android:name="android.service.wallpaper" android:resource="@xml/lock_wallpaper" />
         </service>
+
+        <!-- Shopping widgets -->
+        <receiver android:name=".ShopAmazonWidget" android:exported="true" android:label="@string/w_shop_amazon_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_shop_amazon" />
+        </receiver>
+        <receiver android:name=".ShopAliWidget" android:exported="true" android:label="@string/w_shop_aliexpress_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_shop_aliexpress" />
+        </receiver>
+        <receiver android:name=".ShopTemuWidget" android:exported="true" android:label="@string/w_shop_temu_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_shop_temu" />
+        </receiver>
+
+        <activity
+            android:name=".ShopSearchActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:windowSoftInputMode="stateVisible|adjustResize"
+            android:theme="@android:style/Theme.DeviceDefault.Dialog.NoActionBar" />
 
         <!-- Fogtone's own "Train to Leeds" widget -->
         <receiver
