@@ -54,6 +54,8 @@ class WidgetScreens(
         val root = FrameLayout(act)
         val bg = ImageView(act).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
         val shade = View(act)
+        val rings = RippleOverlay(act)
+        val water = WaterRipple(bg)
         val scroll = ScrollView(act).apply { isVerticalScrollBarEnabled = false; isFillViewport = true; overScrollMode = OVER_SCROLL_NEVER }
         val col = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL; clipChildren = false }
         val hint = TextView(act)
@@ -127,6 +129,7 @@ class WidgetScreens(
             val p = Page(id)
             p.root.addView(p.bg, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
             p.root.addView(p.shade, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+            p.root.addView(p.rings, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
             p.scroll.addView(p.col, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
             p.root.addView(p.scroll, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
             p.root.addView(p.dots, LayoutParams(dp(14), LayoutParams.WRAP_CONTENT, Gravity.END or Gravity.CENTER_VERTICAL).apply { marginEnd = dp(4) })
@@ -185,6 +188,12 @@ class WidgetScreens(
 
     fun applyLook(toneFilter: ColorFilter?) {
         tone = toneFilter
+        val c = when (Look.s(prefs, "icon_finish")) {
+            "silver" -> 0xFFE6E8EB.toInt()
+            "rose" -> 0xFFF1C4B2.toInt()
+            else -> 0xFFF3D4A4.toInt()
+        }
+        for (p in pages) p.rings.color = c
         applyBackgrounds()
     }
 
@@ -294,6 +303,18 @@ class WidgetScreens(
         }
     }
 
+    /** Same touch effects as home: gold rings, water ripple and a light tap. */
+    private fun touchFeedback(x: Float, y: Float) {
+        val p = currentPage() ?: return
+        if (Look.b(prefs, "touch_ripple")) p.rings.ripple(x, y)
+        // The water effect would replace the blur, so it's only used on sharp backgrounds.
+        val m = prefs.getString("wscr_bg_${p.id}", "blur")
+        if (Look.b(prefs, "touch_water") && m != "blur" && m != "black") p.water.ripple(x, y)
+        if (Look.b(prefs, "touch_haptic")) {
+            performHapticFeedback(if (Build.VERSION.SDK_INT >= 27) HapticFeedbackConstants.KEYBOARD_TAP else HapticFeedbackConstants.VIRTUAL_KEY)
+        }
+    }
+
     private fun currentPage(): Page? = pages.getOrNull((offset / h).roundToInt() - 1)
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
@@ -303,7 +324,10 @@ class WidgetScreens(
                 vt.clear()
                 pressX = ev.rawX; pressY = ev.rawY
                 val onWidget = currentPage()?.area?.isOnWidget(ev.rawX, ev.rawY) == true
-                if (!onWidget) postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong())
+                if (!onWidget) {
+                    touchFeedback(ev.x, ev.y)
+                    postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong())
+                }
             }
             MotionEvent.ACTION_MOVE -> if (abs(ev.rawX - pressX) > slop || abs(ev.rawY - pressY) > slop) removeCallbacks(longPress)
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> removeCallbacks(longPress)

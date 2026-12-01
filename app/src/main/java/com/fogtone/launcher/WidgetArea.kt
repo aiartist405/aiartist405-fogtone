@@ -44,31 +44,109 @@ class WidgetArea(
         const val REQ_BIND = 51
         const val REQ_CONFIG = 52
         private const val KEY_PLACE = "widgets_place"
-        val SIZES = listOf("Small" to 96, "Medium" to 180, "Large" to 270, "Extra large" to 360)
+        /** Old saved sizes (before free resizing) → height in dp. */
+        private val OLD_SIZES = listOf(96, 180, 270, 360)
+    }
+
+    /** One saved widget: id, width in ‰ of the row, height in dp. */
+    private data class Item(val id: Int, var w: Int, var h: Int)
+
+    /** Lays widgets out left to right, wrapping into rows, like a phone's widget grid. */
+    inner class FlowStack(ctx: Context) : ViewGroup(ctx) {
+        val gap = dp(10)
+        inner class LP(var wPermille: Int, var hPx: Int) : ViewGroup.LayoutParams(0, hPx)
+
+        override fun onMeasure(wSpec: Int, hSpec: Int) {
+            val width = MeasureSpec.getSize(wSpec)
+            var x = 0
+            var rowH = 0
+            var total = 0
+            for (i in 0 until childCount) {
+                val c = getChildAt(i)
+                val lp = c.layoutParams as? LP ?: continue
+                val cw = (((width + gap) * lp.wPermille / 1000f) - gap).roundToInt().coerceIn(dp(40), width)
+                c.measure(MeasureSpec.makeMeasureSpec(cw, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(lp.hPx, MeasureSpec.EXACTLY))
+                if (x > 0 && x + cw > width + 2) { total += rowH + gap; x = 0; rowH = 0 }
+                x += cw + gap
+                rowH = maxOf(rowH, lp.hPx)
+            }
+            total += rowH
+            setMeasuredDimension(width, total)
+        }
+
+        override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+            val width = r - l
+            var x = 0
+            var y = 0
+            var rowH = 0
+            for (i in 0 until childCount) {
+                val c = getChildAt(i)
+                val cw = c.measuredWidth
+                if (x > 0 && x + cw > width + 2) { y += rowH + gap; x = 0; rowH = 0 }
+                c.layout(x, y, x + cw, y + c.measuredHeight)
+                x += cw + gap
+                rowH = maxOf(rowH, c.measuredHeight)
+            }
+        }
     }
 
     private val mgr = AppWidgetManager.getInstance(act)
-    val stack = LinearLayout(act).apply {
-        orientation = LinearLayout.VERTICAL
-        clipChildren = false
-    }
+    val stack = FlowStack(act).apply { clipChildren = false }
     private var pendingId = -1
-    private var pendingSize = 1
+    private var pendingH = 180
 
     private fun dp(v: Int) = (v * act.resources.displayMetrics.density).roundToInt()
 
-    /** A widget frame that spots a long-press itself (widgets swallow touches) and then takes over the touch. */
-    private inner class Frame(ctx: Context, val widgetId: Int) : FrameLayout(ctx) {
+    /**
+     * A widget frame. It spots a long-press itself (widgets swallow touches) and then takes over
+     * the touch. In resize mode it shows gold handles: drag the right edge for width, the bottom
+     * edge for height, or the corner for both. Tap the middle of the widget to finish.
+     */
+    private inner class Frame(ctx: Context, val widgetId: Int, val hv: AppWidgetHostView) : FrameLayout(ctx) {
         var stealing = false
+        var resizing = false
+            private set
         private var downX = 0f
         private var downY = 0f
+        private var dragW = false
+        private var dragH = false
+        private var startW = 0
+        private var startH = 0
+        private var moved = false
         private val slop = android.view.ViewConfiguration.get(ctx).scaledTouchSlop
+        private val overlay = ResizeOverlay(ctx)
         private val longPress = Runnable {
             stealing = true
             performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
             menu(widgetId)
         }
+
+        fun startResize() {
+            resizing = true
+            stealing = true
+            if (overlay.parent == null) addView(overlay, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+            overlay.visibility = View.VISIBLE
+            overlay.invalidate()
+            act.toastText("Drag the gold handles to resize. Tap the widget when you're done")
+        }
+
+        fun endResize() {
+            if (!resizing) return
+            resizing = false
+            stealing = false
+            overlay.visibility = View.GONE
+            val lp = layoutParams as FlowStack.LP
+            val list = saved()
+            list.firstOrNull { it.id == widgetId }?.let {
+                it.w = lp.wPermille
+                it.h = (lp.hPx / act.resources.displayMetrics.density).roundToInt()
+            }
+            save(list)
+            tellSize(hv, widgetId, width, height)
+        }
+
         override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+            if (resizing) return resizeTouch(ev)
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     stealing = false
@@ -81,21 +159,87 @@ class WidgetArea(
             super.dispatchTouchEvent(ev)
             return true
         }
+
+        private fun resizeTouch(ev: MotionEvent): Boolean {
+            val lp = layoutParams as FlowStack.LP
+            val band = dp(36)
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                    downX = ev.rawX; downY = ev.rawY
+                    dragW = ev.x > width - band
+                    dragH = ev.y > height - band
+                    startW = width
+                    startH = height
+                    moved = false
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = ev.rawX - downX
+                    val dy = ev.rawY - downY
+                    if (kotlin.math.abs(dx) > slop || kotlin.math.abs(dy) > slop) moved = true
+                    val row = (parent as View).width
+                    val gap = stack.gap
+                    if (dragW && row > 0) {
+                        // Snap to twelfths of the row: quarters, thirds, halves and everything between.
+                        val want = (startW + dx).coerceIn(row / 4f - gap, row.toFloat())
+                        val twelfths = ((want + gap) * 12f / (row + gap)).roundToInt().coerceIn(3, 12)
+                        val p = (twelfths * 1000 / 12f).roundToInt()
+                        if (p != lp.wPermille) { lp.wPermille = p; requestLayout(); performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK) }
+                    }
+                    if (dragH) {
+                        val step = dp(10)
+                        val hp = (((startH + dy) / step).roundToInt() * step).coerceIn(dp(60), dp(720))
+                        if (hp != lp.hPx) { lp.hPx = hp; lp.height = hp; requestLayout() }
+                    }
+                }
+                MotionEvent.ACTION_UP -> {
+                    parent?.requestDisallowInterceptTouchEvent(false)
+                    if (!moved && !dragW && !dragH) endResize() else tellSize(hv, widgetId, width, height)
+                }
+                MotionEvent.ACTION_CANCEL -> parent?.requestDisallowInterceptTouchEvent(false)
+            }
+            return true
+        }
+
         override fun onInterceptTouchEvent(ev: MotionEvent): Boolean = stealing
         override fun onTouchEvent(ev: MotionEvent): Boolean = true
     }
 
+    /** Gold outline and handles shown while resizing. */
+    private inner class ResizeOverlay(ctx: Context) : View(ctx) {
+        private val line = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            style = android.graphics.Paint.Style.STROKE
+            strokeWidth = dp(2).toFloat()
+            color = 0xFFF3D4A4.toInt()
+        }
+        private val fill = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFF3D4A4.toInt() }
+        private val dim = android.graphics.Paint().apply { color = 0x33000000 }
+        override fun onDraw(c: android.graphics.Canvas) {
+            val w = width.toFloat()
+            val h = height.toFloat()
+            val i = dp(2).toFloat()
+            c.drawRect(0f, 0f, w, h, dim)
+            c.drawRoundRect(i, i, w - i, h - i, dp(20).toFloat(), dp(20).toFloat(), line)
+            val r = dp(4).toFloat()
+            // Right edge handle, bottom edge handle, corner dot.
+            c.drawRoundRect(w - dp(9), h / 2 - dp(18), w - dp(3), h / 2 + dp(18), r, r, fill)
+            c.drawRoundRect(w / 2 - dp(18), h - dp(9), w / 2 + dp(18), h - dp(3), r, r, fill)
+            c.drawCircle(w - dp(12), h - dp(12), dp(7).toFloat(), fill)
+        }
+    }
+
     // ------------------------------------------------------------ saved list
 
-    private fun saved(): MutableList<Pair<Int, Int>> =
+    private fun saved(): MutableList<Item> =
         (prefs.getString(KEY, "") ?: "").split(",").filter { it.contains(":") }.mapNotNull {
-            val (a, b) = it.split(":")
-            val id = a.toIntOrNull() ?: return@mapNotNull null
-            id to (b.toIntOrNull() ?: 1).coerceIn(0, SIZES.size - 1)
+            val parts = it.split(":")
+            val id = parts[0].toIntOrNull() ?: return@mapNotNull null
+            if (parts.size >= 3) Item(id, (parts[1].toIntOrNull() ?: 1000).coerceIn(200, 1000), (parts[2].toIntOrNull() ?: 180).coerceIn(50, 800))
+            else Item(id, 1000, OLD_SIZES[(parts.getOrNull(1)?.toIntOrNull() ?: 1).coerceIn(0, OLD_SIZES.size - 1)])
         }.toMutableList()
 
-    private fun save(list: List<Pair<Int, Int>>) =
-        prefs.edit().putString(KEY, list.joinToString(",") { "${it.first}:${it.second}" }).apply()
+    private fun save(list: List<Item>) =
+        prefs.edit().putString(KEY, list.joinToString(",") { "${it.id}:${it.w}:${it.h}" }).apply()
 
     // ------------------------------------------------------------ lifecycle
 
@@ -103,7 +247,7 @@ class WidgetArea(
 
     /** Removes every widget in this area (when its screen is deleted). */
     fun removeAll() {
-        for ((id, _) in saved()) try { host.deleteAppWidgetId(id) } catch (e: Exception) { }
+        for (it in saved()) try { host.deleteAppWidgetId(it.id) } catch (e: Exception) { }
         prefs.edit().remove(KEY).apply()
         stack.removeAllViews()
     }
@@ -127,9 +271,10 @@ class WidgetArea(
     fun rebuild() {
         stack.removeAllViews()
         val list = saved()
-        val alive = list.filter { mgr.getAppWidgetInfo(it.first) != null }
+        val alive = list.filter { mgr.getAppWidgetInfo(it.id) != null }
         if (alive.size != list.size) save(alive)
-        for ((id, size) in alive) {
+        for (item in alive) {
+            val id = item.id
             val info = mgr.getAppWidgetInfo(id) ?: continue
             val hv: AppWidgetHostView = try {
                 host.createView(act.applicationContext, id, info)
@@ -137,17 +282,14 @@ class WidgetArea(
                 continue
             }
             hv.setAppWidget(id, info)
-            val heightDp = SIZES[size].second
-            val frame = Frame(act, id)
+            val frame = Frame(act, id, hv)
             frame.clipToOutline = true
             frame.outlineProvider = object : ViewOutlineProvider() {
                 override fun getOutline(view: View, outline: Outline) =
                     outline.setRoundRect(0, 0, view.width, view.height, dp(22).toFloat())
             }
             frame.addView(hv, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
-            stack.addView(frame, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(heightDp)).apply {
-                bottomMargin = dp(10)
-            })
+            stack.addView(frame, stack.LP(item.w, dp(item.h)))
             frame.post { tellSize(hv, id, frame.width, frame.height) }
         }
         onChanged?.invoke()
@@ -171,6 +313,11 @@ class WidgetArea(
     // ------------------------------------------------------------ touch
 
     /** Returns the widget frame under a screen point, if any. */
+    /** Finishes any resize in progress (e.g. when leaving the screen). */
+    fun endResize() {
+        for (i in 0 until stack.childCount) (stack.getChildAt(i) as? Frame)?.endResize()
+    }
+
     private fun frameAt(rawX: Float, rawY: Float): Frame? {
         if (stack.parent == null) return null
         val loc = IntArray(2)
@@ -186,13 +333,13 @@ class WidgetArea(
 
     private fun menu(id: Int) {
         val list = saved()
-        val pos = list.indexOfFirst { it.first == id }
+        val pos = list.indexOfFirst { it.id == id }
         if (pos < 0) return
         val label = mgr.getAppWidgetInfo(id)?.loadLabel(act.packageManager) ?: "Widget"
         val top = (prefs.getString(KEY_PLACE, "top") ?: "top") == "top"
-        val items = mutableListOf("Size…")
-        if (pos > 0) items.add("Move up")
-        if (pos < list.size - 1) items.add("Move down")
+        val items = mutableListOf("Resize", "Quick sizes…")
+        if (pos > 0) items.add("Move earlier")
+        if (pos < list.size - 1) items.add("Move later")
         if (content != null) items.add(if (top) "Show widgets above the docks" else "Show widgets under the clock")
         if (mgr.getAppWidgetInfo(id)?.configure != null) items.add("Widget settings")
         items.add("Add another widget…")
@@ -200,9 +347,10 @@ class WidgetArea(
         act.dialog().setTitle(label)
             .setItems(items.toTypedArray()) { _, which ->
                 when (items[which]) {
-                    "Size…" -> sizeDialog(id)
-                    "Move up" -> { list.add(pos - 1, list.removeAt(pos)); save(list); rebuild() }
-                    "Move down" -> { list.add(pos + 1, list.removeAt(pos)); save(list); rebuild() }
+                    "Resize" -> frameFor(id)?.startResize()
+                    "Quick sizes…" -> sizeDialog(id)
+                    "Move earlier" -> { list.add(pos - 1, list.removeAt(pos)); save(list); rebuild() }
+                    "Move later" -> { list.add(pos + 1, list.removeAt(pos)); save(list); rebuild() }
                     "Show widgets above the docks" -> { prefs.edit().putString(KEY_PLACE, "bottom").apply(); place() }
                     "Show widgets under the clock" -> { prefs.edit().putString(KEY_PLACE, "top").apply(); place() }
                     "Widget settings" -> configure(id, reconfigure = true)
@@ -216,16 +364,27 @@ class WidgetArea(
             }.show()
     }
 
+    private fun frameFor(id: Int): Frame? {
+        for (i in 0 until stack.childCount) (stack.getChildAt(i) as? Frame)?.let { if (it.widgetId == id) return it }
+        return null
+    }
+
+    private val PRESETS = listOf(
+        Triple("Full width · small", 1000, 100), Triple("Full width · medium", 1000, 180), Triple("Full width · large", 1000, 300),
+        Triple("Half width · small", 500, 100), Triple("Half width · square", 500, 170), Triple("Half width · tall", 500, 300),
+        Triple("Third · square", 333, 110), Triple("Two thirds · medium", 667, 180)
+    )
+
     private fun sizeDialog(id: Int) {
         val list = saved()
-        val pos = list.indexOfFirst { it.first == id }
+        val pos = list.indexOfFirst { it.id == id }
         if (pos < 0) return
         act.dialog().setTitle("Widget size")
-            .setSingleChoiceItems(SIZES.map { it.first }.toTypedArray(), list[pos].second) { d, which ->
-                list[pos] = id to which
+            .setItems(PRESETS.map { it.first }.toTypedArray()) { _, which ->
+                list[pos].w = PRESETS[which].second
+                list[pos].h = PRESETS[which].third
                 save(list)
                 rebuild()
-                d.dismiss()
             }.show()
     }
 
@@ -273,20 +432,16 @@ class WidgetArea(
             .show()
     }
 
-    private fun defaultSize(info: AppWidgetProviderInfo): Int {
-        val h = info.minHeight / act.resources.displayMetrics.density
-        return when {
-            h <= 110 -> 0
-            h <= 200 -> 1
-            h <= 290 -> 2
-            else -> 3
-        }
+    /** A sensible starting height from the widget's own minimum. */
+    private fun defaultHeight(info: AppWidgetProviderInfo): Int {
+        val h = (info.minHeight / act.resources.displayMetrics.density).roundToInt()
+        return (((h + 20) / 10) * 10).coerceIn(90, 400)
     }
 
     private fun add(info: AppWidgetProviderInfo) {
         val id = host.allocateAppWidgetId()
         pendingId = id
-        pendingSize = defaultSize(info)
+        pendingH = defaultHeight(info)
         val ok = try { mgr.bindAppWidgetIdIfAllowed(id, info.profile, info.provider, null) } catch (e: Exception) { false }
         if (ok) {
             configure(id, reconfigure = false)
@@ -322,7 +477,7 @@ class WidgetArea(
 
     private fun finishAdd(id: Int) {
         val list = saved()
-        if (list.none { it.first == id }) list.add(id to pendingSize)
+        if (list.none { it.id == id }) list.add(Item(id, 1000, pendingH))
         save(list)
         pendingId = -1
         rebuild()
@@ -332,7 +487,7 @@ class WidgetArea(
     fun onResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
         val id = data?.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, pendingId) ?: pendingId
         if (requestCode != REQ_BIND && requestCode != REQ_CONFIG) return false
-        if (pendingId == -1 && saved().none { it.first == id }) return false
+        if (pendingId == -1 && saved().none { it.id == id }) return false
         when (requestCode) {
             REQ_BIND -> {
                 if (resultCode == Activity.RESULT_OK && id != -1) configure(id, reconfigure = false)
@@ -341,7 +496,7 @@ class WidgetArea(
             }
             REQ_CONFIG -> {
                 if (id == -1) return true
-                if (resultCode == Activity.RESULT_OK || saved().any { it.first == id }) finishAdd(id)
+                if (resultCode == Activity.RESULT_OK || saved().any { it.id == id }) finishAdd(id)
                 else { host.deleteAppWidgetId(id); pendingId = -1 }
                 return true
             }
