@@ -1424,7 +1424,14 @@ class HomeActivity : Activity() {
     private fun updateStatusBar() {
         val onHome = !::pager.isInitialized || pager.current == 1
         val screensOpen = ::widgetScreens.isInitialized && widgetScreens.offset > root.height / 2f
-        setLightStatusBar(onHome && !drawerOpen && !screensOpen && WallpaperStore.lightTop(str("tone_style")))
+        // Status bar icons: dark on today's news and my apps, white on the widget screens and the app list,
+        // and on home they follow the wallpaper style.
+        val dark = when {
+            screensOpen || drawerOpen -> false
+            !onHome -> true
+            else -> WallpaperStore.lightTop(str("tone_style"))
+        }
+        setLightStatusBar(dark)
     }
 
     private fun touchFeedback(x: Float, y: Float) {

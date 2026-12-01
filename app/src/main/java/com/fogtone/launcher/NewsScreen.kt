@@ -204,7 +204,7 @@ class NewsPage(
         val titles = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL }
         greeting.textSize = 14f
         greeting.setTextColor(DIM)
-        title.text = "today's news"
+        title.text = "Today's news"
         title.textSize = 40f
         title.setTextColor(GOLD)
         titles.addView(greeting)
