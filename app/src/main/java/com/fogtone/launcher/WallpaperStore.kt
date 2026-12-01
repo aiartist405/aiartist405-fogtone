@@ -37,12 +37,20 @@ object WallpaperStore {
     /** Dark text/icons in the status bar only when the top of the screen is light. */
     fun lightTop(style: String) = style != "noir"
 
-    private fun file(ctx: Context) = File(ctx.filesDir, "wallpaper.jpg")
+    /** slot: "home", "news" or "apps" (each page can have its own photo). */
+    private fun file(ctx: Context, slot: String = "home") =
+        File(ctx.filesDir, if (slot == "home") "wallpaper.jpg" else "wallpaper_$slot.jpg")
 
-    fun hasCustom(ctx: Context) = file(ctx).exists()
+    fun hasCustom(ctx: Context, slot: String = "home") = file(ctx, slot).exists()
 
-    fun clear(ctx: Context) {
-        file(ctx).delete()
+    fun clear(ctx: Context, slot: String = "home") {
+        file(ctx, slot).delete()
+    }
+
+    /** The photo for a side page, or null when it should use the home photo. */
+    fun loadSlot(ctx: Context, slot: String): Bitmap? {
+        val f = file(ctx, slot)
+        return if (f.exists()) BitmapFactory.decodeFile(f.absolutePath) else null
     }
 
     fun load(ctx: Context, w: Int, h: Int): Bitmap {
@@ -54,7 +62,7 @@ object WallpaperStore {
     }
 
     /** Copies the picked photo into the app (downscaled and upright) so it survives reboots. */
-    fun importPhoto(ctx: Context, uri: Uri, targetLong: Int): Boolean = try {
+    fun importPhoto(ctx: Context, uri: Uri, targetLong: Int, slot: String = "home"): Boolean = try {
         val cr = ctx.contentResolver
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         cr.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
@@ -73,9 +81,9 @@ object WallpaperStore {
                     val m = Matrix().apply { postRotate(deg.toFloat()) }
                     Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, m, true)
                 } else decoded
-                val tmp = File(ctx.filesDir, "wallpaper.tmp")
+                val tmp = File(ctx.filesDir, "wallpaper_$slot.tmp")
                 FileOutputStream(tmp).use { upright.compress(Bitmap.CompressFormat.JPEG, 92, it) }
-                tmp.renameTo(file(ctx))
+                tmp.renameTo(file(ctx, slot))
             }
         }
     } catch (e: Exception) {

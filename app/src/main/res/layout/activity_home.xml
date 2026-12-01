@@ -5,17 +5,49 @@
     android:layout_height="match_parent"
     android:background="#000000">
 
-    <!-- Your photo (sepia-toned in code) -->
-    <ImageView
-        android:id="@+id/wallpaper"
+    <!-- Backgrounds: home photo, plus news / my-apps photos that fade in as you swipe -->
+    <FrameLayout
+        android:id="@+id/bgLayer"
         android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:importantForAccessibility="no"
-        android:scaleType="centerCrop" />
+        android:layout_height="match_parent">
 
-    <!-- Fog-light top, dark bottom -->
-    <View
-        android:id="@+id/scrim"
+        <ImageView
+            android:id="@+id/wallpaper"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:importantForAccessibility="no"
+            android:scaleType="centerCrop" />
+
+        <ImageView
+            android:id="@+id/bgNews"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:alpha="0"
+            android:importantForAccessibility="no"
+            android:scaleType="centerCrop" />
+
+        <ImageView
+            android:id="@+id/bgApps"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:alpha="0"
+            android:importantForAccessibility="no"
+            android:scaleType="centerCrop" />
+
+        <!-- Fog-light top, dark bottom -->
+        <View
+            android:id="@+id/scrim"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent" />
+    </FrameLayout>
+
+    <com.fogtone.launcher.PagerLayout
+        android:id="@+id/pager"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent">
+
+    <FrameLayout
+        android:id="@+id/newsPage"
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
 
@@ -135,6 +167,20 @@
                 android:rowCount="2" />
         </FrameLayout>
     </LinearLayout>
+
+    <FrameLayout
+        android:id="@+id/appsPage"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent" />
+    </com.fogtone.launcher.PagerLayout>
+
+    <!-- Page dots -->
+    <LinearLayout
+        android:id="@+id/pageDots"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|center_horizontal"
+        android:orientation="horizontal" />
 
     <!-- App drawer -->
     <LinearLayout

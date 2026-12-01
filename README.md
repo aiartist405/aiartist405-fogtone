@@ -26,6 +26,13 @@ Needs Android 8.0 or newer. Android 13+ gives the cleanest gold icons, because i
 1. Copy the `.apk` to your phone and tap it. Allow "Install unknown apps" for your file manager or browser when asked.
 2. Open **Fogtone** and tap **Set as home** (or go to *Settings → Apps → Default apps → Home app → Fogtone*).
 
+## Three screens
+- **Swipe right → News.** Today's headlines from BBC News. Tap **Topics** to choose subjects (UK, World, Politics, Business, Tech, Science, Health, Entertainment, Sport, Football) or **Add your own**: type any subject (e.g. "Arsenal") to follow it via Google News, or paste a site's RSS link. Topic chips at the top filter the list; ↻ refreshes (it also refreshes itself every 30 minutes when you look). Tap a story to read it.
+- **Home** in the middle.
+- **Swipe left → My apps.** Your apps in sections you name (Banking, Fitness, Social…). First time, it auto-sorts your apps; use **+ Section**, **Auto-sort**, the **⋯** menu on each section (add/remove apps, rename, move up/down, delete), and long-press an app to move or remove it.
+- Each screen can have its own background photo (Customise → Wallpaper). The photos fade into each other as you swipe.
+- Tapping empty space sends a gold ripple out from your finger with a light vibration; on Android 13+ the wallpaper ripples like water too. Turn these on/off in Customise → Layout.
+
 ## Customising
 Long-press the clock (or long-press empty space → **Customise look**). A panel opens over the bottom half of the screen and every change shows live. Tap **⇅** to move the panel to the top so you can see the dock.
 

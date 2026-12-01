@@ -200,7 +200,10 @@ object Look {
         "dock_raise" to 0, "dock_size" to 46, "dock_gap" to 5, "icon_scale" to 58,
         "tone" to 100
     )
-    val BOOL = mapOf("date_zero" to true, "time_ampm" to true, "label_show" to true)
+    val BOOL = mapOf(
+        "date_zero" to true, "time_ampm" to true, "label_show" to true,
+        "touch_ripple" to true, "touch_water" to true, "touch_haptic" to true
+    )
 
     fun s(p: SharedPreferences, k: String): String = p.getString(k, null) ?: STR[k] ?: ""
     fun i(p: SharedPreferences, k: String): Int = p.getInt(k, INT[k] ?: 0)

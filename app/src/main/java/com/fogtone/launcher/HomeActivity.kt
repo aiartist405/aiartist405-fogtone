@@ -69,7 +69,17 @@ class HomeActivity : Activity() {
 
     private lateinit var root: FrameLayout
     private lateinit var wallpaperView: ImageView
+    private lateinit var bgLayer: FrameLayout
+    private lateinit var bgNews: ImageView
+    private lateinit var bgApps: ImageView
     private lateinit var scrim: View
+    private lateinit var pager: PagerLayout
+    private lateinit var pageDots: LinearLayout
+    private lateinit var newsPage: NewsPage
+    private lateinit var sectionsPage: SectionsPage
+    private lateinit var rippleOverlay: RippleOverlay
+    private lateinit var water: WaterRipple
+    private var pendingSlot = "home"
     private lateinit var content: LinearLayout
     private lateinit var clockBlock: LinearLayout
     private lateinit var dateText: TextView
@@ -119,7 +129,12 @@ class HomeActivity : Activity() {
 
         root = findViewById(R.id.root)
         wallpaperView = findViewById(R.id.wallpaper)
+        bgLayer = findViewById(R.id.bgLayer)
+        bgNews = findViewById(R.id.bgNews)
+        bgApps = findViewById(R.id.bgApps)
         scrim = findViewById(R.id.scrim)
+        pager = findViewById(R.id.pager)
+        pageDots = findViewById(R.id.pageDots)
         content = findViewById(R.id.content)
         clockBlock = findViewById(R.id.clockBlock)
         dateText = findViewById(R.id.dateText)
@@ -133,6 +148,20 @@ class HomeActivity : Activity() {
         grid = findViewById(R.id.grid)
 
         labelText.text = prefs.getString(KEY_LABEL, getString(R.string.default_label))
+
+        // Side pages
+        newsPage = NewsPage(this, prefs, findViewById(R.id.newsPage))
+        sectionsPage = SectionsPage(this, prefs, findViewById(R.id.appsPage))
+
+        // Touch ripple sits above the wallpaper, below the pages.
+        rippleOverlay = RippleOverlay(this)
+        root.addView(
+            rippleOverlay, 1,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        )
+        water = WaterRipple(bgLayer)
+
+        setupPager()
 
         // Metallic text needs its gradient re-sized whenever the text changes size.
         for (tv in listOf(dateText, monthText, timeText)) {
@@ -196,6 +225,7 @@ class HomeActivity : Activity() {
         // Pressing Home while already home closes whatever is open.
         if (drawerOpen) closeDrawer()
         if (panel?.view?.visibility == View.VISIBLE) closeCustomise()
+        if (pager.current != 1) pager.setPage(1, true)
     }
 
     @Deprecated("Deprecated in Java")
@@ -204,6 +234,7 @@ class HomeActivity : Activity() {
         when {
             panel?.view?.visibility == View.VISIBLE -> closeCustomise()
             drawerOpen -> closeDrawer()
+            pager.current != 1 -> pager.setPage(1, true)
         }
     }
 
@@ -247,8 +278,24 @@ class HomeActivity : Activity() {
         // Wallpaper grade
         val style = str("tone_style")
         scrim.background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, WallpaperStore.scrim(style))
-        wallpaperView.colorFilter = WallpaperStore.toneFilter(style, int("tone") / 100f)
-        setLightStatusBar(WallpaperStore.lightTop(style) && !drawerOpen)
+        val tone = WallpaperStore.toneFilter(style, int("tone") / 100f)
+        wallpaperView.colorFilter = tone
+        bgNews.colorFilter = tone
+        bgApps.colorFilter = tone
+        updateStatusBar()
+
+        // Side pages use the month font for their titles
+        val titleFont = Fonts.get(this, str("month_font"), 400)
+        newsPage.applyLook(titleFont)
+        sectionsPage.applyLook(
+            titleFont,
+            listOf("button_style", "button_shape", "icon_scale", "icon_finish").joinToString("|") { str(it) + int(it) }
+        )
+        rippleOverlay.color = when (str("icon_finish")) {
+            "silver" -> 0xFFE6E8EB.toInt()
+            "rose" -> 0xFFF1C4B2.toInt()
+            else -> 0xFFF3D4A4.toInt()
+        }
 
         // Label + dock placement
         layoutBottom()
@@ -323,6 +370,10 @@ class HomeActivity : Activity() {
             insetBottom + dp(22) + dp(int("dock_raise"))
         )
         drawer.setPadding(dp(16), insetTop + dp(12), dp(16), maxOf(insetBottom, insetIme))
+        newsPage.setInsets(insetTop, insetBottom)
+        sectionsPage.setInsets(insetTop, insetBottom)
+        (pageDots.layoutParams as FrameLayout.LayoutParams).bottomMargin = insetBottom + dp(6)
+        pageDots.requestLayout()
         placePanel()
     }
 
@@ -439,19 +490,24 @@ class HomeActivity : Activity() {
         val (w, h) = screenSize()
         io.execute {
             val bmp = WallpaperStore.load(this, w, h)
+            val news = WallpaperStore.loadSlot(this, "news")
+            val appsBg = WallpaperStore.loadSlot(this, "apps")
             ui.post {
                 wallpaperBitmap = bmp
                 wallpaperView.setImageBitmap(bmp)
+                bgNews.setImageBitmap(news ?: bmp)
+                bgApps.setImageBitmap(appsBg ?: bmp)
             }
         }
     }
 
-    fun resetWallpaper() {
-        WallpaperStore.clear(this)
+    fun resetWallpaper(slot: String = "home") {
+        WallpaperStore.clear(this, slot)
         loadWallpaper()
     }
 
-    fun pickWallpaper() {
+    fun pickWallpaper(slot: String = "home") {
+        pendingSlot = slot
         val fallback = Intent(Intent.ACTION_GET_CONTENT)
             .setType("image/*")
             .addCategory(Intent.CATEGORY_OPENABLE)
@@ -476,7 +532,7 @@ class HomeActivity : Activity() {
             val (w, h) = screenSize()
             toast("Applying photo…")
             io.execute {
-                val ok = WallpaperStore.importPhoto(this, uri, (maxOf(w, h) * 1.2f).toInt())
+                val ok = WallpaperStore.importPhoto(this, uri, (maxOf(w, h) * 1.2f).toInt(), pendingSlot)
                 ui.post { if (ok) loadWallpaper() else toast("Couldn't read that photo") }
             }
         }
@@ -515,13 +571,14 @@ class HomeActivity : Activity() {
                 dockSlots = slots
                 buildDock()
                 filter(search.text.toString())
+                sectionsPage.setApps(list)
             }
         }
     }
 
-    private fun iconFor(e: AppEntry): Bitmap = IconStyler.styled(e.key, iconPx, str("icon_finish")) { repo.icon(e) }
+    fun iconFor(e: AppEntry): Bitmap = IconStyler.styled(e.key, iconPx, str("icon_finish")) { repo.icon(e) }
 
-    private fun styleButton(frame: View, icon: View, sizePx: Int) {
+    fun styleButton(frame: View, icon: View, sizePx: Int) {
         val style = str("button_style")
         frame.background = Buttons.background(style, str("button_shape"), sizePx, maxOf(1, dp(1)))
         frame.elevation = if (style == "black" || style == "smoke") dp(6).toFloat() else 0f
@@ -571,7 +628,7 @@ class HomeActivity : Activity() {
         }
     }
 
-    private fun launch(e: AppEntry, from: View?) {
+    fun launch(e: AppEntry, from: View?) {
         val intent = Intent(Intent.ACTION_MAIN)
             .addCategory(Intent.CATEGORY_LAUNCHER)
             .setComponent(e.component)
@@ -631,7 +688,7 @@ class HomeActivity : Activity() {
             .show()
     }
 
-    private fun appInfo(e: AppEntry) {
+    fun appInfo(e: AppEntry) {
         safeStart(
             Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", e.component.packageName, null))
         )
@@ -688,7 +745,7 @@ class HomeActivity : Activity() {
         if (!drawerOpen) return
         drawerOpen = false
         hideKeyboard()
-        setLightStatusBar(WallpaperStore.lightTop(str("tone_style")))
+        updateStatusBar()
         drawer.animate().cancel()
         if (!animate) {
             drawer.visibility = View.GONE
@@ -714,6 +771,8 @@ class HomeActivity : Activity() {
         val detector = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
             override fun onDown(e: MotionEvent): Boolean = true
 
+            override fun onSingleTapUp(e: MotionEvent): Boolean = true
+
             override fun onFling(e1: MotionEvent?, e2: MotionEvent, velocityX: Float, velocityY: Float): Boolean {
                 val start = e1 ?: return false
                 val dy = e2.y - start.y
@@ -732,9 +791,53 @@ class HomeActivity : Activity() {
                 showSettings()
             }
         })
-        root.setOnTouchListener { _, ev ->
-            detector.onTouchEvent(ev)
-            true
+        pager.extraTouch = { ev ->
+            if (ev.actionMasked == MotionEvent.ACTION_DOWN) touchFeedback(ev.x, ev.y)
+            if (pager.current == 1) detector.onTouchEvent(ev)
+        }
+    }
+
+    private fun setupPager() {
+        val dotSize = dp(6)
+        for (i in 0 until 3) {
+            val dot = View(this)
+            dot.background = GradientDrawable().apply { shape = GradientDrawable.OVAL }
+            pageDots.addView(dot, LinearLayout.LayoutParams(dotSize, dotSize).apply {
+                marginStart = dp(4)
+                marginEnd = dp(4)
+            })
+        }
+        updateDots(1)
+        pager.onScrollPos = { pos ->
+            bgNews.alpha = (1f - pos).coerceIn(0f, 1f)
+            bgApps.alpha = (pos - 1f).coerceIn(0f, 1f)
+        }
+        pager.onPageChanged = { page ->
+            updateDots(page)
+            updateStatusBar()
+            if (page == 0) newsPage.onShown()
+            if (page != 1 && drawerOpen) closeDrawer(animate = false)
+        }
+    }
+
+    private fun updateDots(page: Int) {
+        for (i in 0 until pageDots.childCount) {
+            val bg = pageDots.getChildAt(i).background as? GradientDrawable ?: continue
+            bg.setColor(if (i == page) 0xFFF3D4A4.toInt() else 0x66FFFFFF)
+        }
+    }
+
+    private fun updateStatusBar() {
+        val onHome = !::pager.isInitialized || pager.current == 1
+        setLightStatusBar(onHome && !drawerOpen && WallpaperStore.lightTop(str("tone_style")))
+    }
+
+    private fun touchFeedback(x: Float, y: Float) {
+        if (bool("touch_ripple")) rippleOverlay.ripple(x, y)
+        if (bool("touch_water")) water.ripple(x, y)
+        if (bool("touch_haptic")) {
+            val c = if (Build.VERSION.SDK_INT >= 27) HapticFeedbackConstants.KEYBOARD_TAP else HapticFeedbackConstants.VIRTUAL_KEY
+            pager.performHapticFeedback(c)
         }
     }
 
@@ -827,7 +930,7 @@ class HomeActivity : Activity() {
 
     // ---------------------------------------------------------------- helpers
 
-    private fun dialog() = AlertDialog.Builder(this, R.style.Theme_Fogtone_Dialog)
+    fun dialog(): AlertDialog.Builder = AlertDialog.Builder(this, R.style.Theme_Fogtone_Dialog)
 
     private fun safeStart(i: Intent): Boolean = try {
         startActivity(i)

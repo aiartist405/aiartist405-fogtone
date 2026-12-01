@@ -138,6 +138,10 @@ class CustomisePanel(
                 slider("Clock height from top", "clock_top", 0, 70, suffix = "%")
                 toggle("Show bottom label", "label_show")
                 action("Edit label text") { act.editLabel() }
+                label("Touch effects (tap empty space)")
+                toggle("Gold ripple rings", "touch_ripple")
+                toggle("Water ripple on wallpaper (Android 13+)", "touch_water")
+                toggle("Light vibration", "touch_haptic")
             }
             "Dock" -> {
                 chips("Dock position", "dock_align", listOf("left" to "Left", "center" to "Centre", "right" to "Right"))
@@ -154,8 +158,16 @@ class CustomisePanel(
                 slider("Icon size inside button", "icon_scale", 35, 90, suffix = "%")
             }
             "Wallpaper" -> {
-                action("Choose wallpaper photo") { act.pickWallpaper() }
-                action("Use the default misty forest") { act.resetWallpaper() }
+                label("Home screen")
+                action("Choose home photo") { act.pickWallpaper("home") }
+                action("Use the default misty forest") { act.resetWallpaper("home") }
+                label("News screen (swipe right)")
+                action("Choose news photo") { act.pickWallpaper("news") }
+                action("Same as home") { act.resetWallpaper("news") }
+                label("My apps screen (swipe left)")
+                action("Choose my-apps photo") { act.pickWallpaper("apps") }
+                action("Same as home") { act.resetWallpaper("apps") }
+                label("Look for all screens")
                 chips("Colour grade", "tone_style", WallpaperStore.TONE_STYLES)
                 slider("Grade strength", "tone", 0, 100, suffix = "%")
                 action("Apply to lock screen & system wallpaper") { act.applySystemWallpaper() }
