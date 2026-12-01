@@ -225,6 +225,7 @@ class HomeActivity : Activity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         // Pressing Home while already home closes whatever is open.
+        newsPage.closeReader(animate = false)
         if (drawerOpen) closeDrawer()
         if (panel?.view?.visibility == View.VISIBLE) closeCustomise()
         if (pager.current != 1) pager.setPage(1, true)
@@ -234,6 +235,7 @@ class HomeActivity : Activity() {
     override fun onBackPressed() {
         // A home screen never closes itself; Back only closes overlays.
         when {
+            newsPage.handleBack() -> Unit
             panel?.view?.visibility == View.VISIBLE -> closeCustomise()
             drawerOpen -> closeDrawer()
             pager.current != 1 -> pager.setPage(1, true)
@@ -295,7 +297,7 @@ class HomeActivity : Activity() {
         newsPage.applyLook(titleFont)
         sectionsPage.applyLook(
             titleFont,
-            listOf("button_style", "button_shape", "icon_scale", "icon_finish").joinToString("|") { str(it) + int(it) }
+            listOf(str("button_style"), str("button_shape"), str("icon_finish"), int("icon_scale").toString()).joinToString("|")
         )
         rippleOverlay.color = when (str("icon_finish")) {
             "silver" -> 0xFFE6E8EB.toInt()
@@ -839,7 +841,7 @@ class HomeActivity : Activity() {
         pager.onPageChanged = { page ->
             updateDots(page)
             updateStatusBar()
-            if (page == 0) newsPage.onShown()
+            if (page == 0) newsPage.onShown() else newsPage.onHidden()
             if (page != 1 && drawerOpen) closeDrawer(animate = false)
         }
     }
@@ -962,6 +964,8 @@ class HomeActivity : Activity() {
     } catch (e: Exception) {
         false
     }
+
+    fun toastText(msg: String) = toast(msg)
 
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
 

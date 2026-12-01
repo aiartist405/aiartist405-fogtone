@@ -205,9 +205,15 @@ object Look {
         "touch_ripple" to true, "touch_water" to true, "touch_haptic" to true
     )
 
-    fun s(p: SharedPreferences, k: String): String = p.getString(k, null) ?: STR[k] ?: ""
-    fun i(p: SharedPreferences, k: String): Int = p.getInt(k, INT[k] ?: 0)
-    fun b(p: SharedPreferences, k: String): Boolean = p.getBoolean(k, BOOL[k] ?: false)
+    // Never crash on a setting stored with an unexpected type: fall back to the default.
+    fun s(p: SharedPreferences, k: String): String =
+        try { p.getString(k, null) } catch (e: ClassCastException) { null } ?: STR[k] ?: ""
+
+    fun i(p: SharedPreferences, k: String): Int =
+        try { p.getInt(k, INT[k] ?: 0) } catch (e: ClassCastException) { INT[k] ?: 0 }
+
+    fun b(p: SharedPreferences, k: String): Boolean =
+        try { p.getBoolean(k, BOOL[k] ?: false) } catch (e: ClassCastException) { BOOL[k] ?: false }
 
     fun reset(p: SharedPreferences) {
         val ed = p.edit()
