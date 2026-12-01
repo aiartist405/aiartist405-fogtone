@@ -61,7 +61,28 @@ class PagerLayout @JvmOverloads constructor(
         vt.addMovement(ev)
     }
 
+    /** While true (e.g. dragging a widget screen up), sideways swipes are ignored. */
+    var blockHorizontal = false
+
+    /** Lets another view (the widget screens) drive a sideways swipe. */
+    fun dragBy(dx: Float) {
+        if (!dragging) {
+            dragging = true
+            dragPos = scrollX.toFloat()
+            if (!scroller.isFinished) scroller.abortAnimation()
+        }
+        dragPos = (dragPos + dx).coerceIn(0f, maxScroll.toFloat())
+        scrollTo(dragPos.roundToInt(), 0)
+    }
+
+    fun release(vx: Float) {
+        if (!dragging) return
+        settle(vx)
+        dragging = false
+    }
+
     private fun isHorizontal(ev: MotionEvent): Boolean {
+        if (blockHorizontal) return false
         val dx = abs(ev.x - downX)
         return dx > slop && dx > abs(ev.y - downY) * 1.3f
     }

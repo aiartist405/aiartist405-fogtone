@@ -1,5 +1,6 @@
 package com.fogtone.launcher
 
+import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.appwidget.AppWidgetHost
 import android.content.SharedPreferences
@@ -7,11 +8,12 @@ import android.graphics.Bitmap
 import android.graphics.ColorFilter
 import android.graphics.RenderEffect
 import android.graphics.Shader
-import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
+import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.animation.DecelerateInterpolator
@@ -22,24 +24,29 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.roundToInt
 
 /**
- * Widget screens stacked above home. Swipe up from home for the first one, keep swiping up for
- * the next, swipe down to go back. Each screen has its own widgets, name and background.
+ * Widget screens stacked above home, moved like pages: drag up from home and the home screen
+ * slides up with your finger as the first widget screen rises in. Keep swiping up for the next
+ * one, down to go back. Swipe sideways on any of them for today's news or my apps.
+ *
+ * Position is one number, [offset]: 0 = home, 1 × height = first widget screen, and so on.
  */
 @SuppressLint("ViewConstructor")
 class WidgetScreens(
     private val act: HomeActivity,
     private val prefs: SharedPreferences,
-    private val host: AppWidgetHost
+    private val host: AppWidgetHost,
+    private val pager: PagerLayout
 ) : FrameLayout(act) {
 
     companion object {
         private const val GOLD = 0xFFF3D4A4.toInt()
         private const val CREAM = 0xFFF3E6CF.toInt()
-        private const val DIM = 0x99F3E6CF.toInt()
-        val BACKGROUNDS = listOf("home" to "Same as home", "blur" to "Blurred home", "photo" to "Choose a photo…", "black" to "Plain black")
+        val BACKGROUNDS = listOf("home" to "Same as home", "blur" to "Blurred home", "photo" to "Your own photo", "black" to "Plain black")
         val DIMS = listOf(0 to "None", 1 to "Light", 2 to "Medium", 3 to "Strong")
     }
 
@@ -49,40 +56,38 @@ class WidgetScreens(
         val shade = View(act)
         val scroll = ScrollView(act).apply { isVerticalScrollBarEnabled = false; isFillViewport = true; overScrollMode = OVER_SCROLL_NEVER }
         val col = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL; clipChildren = false }
-        val title = TextView(act).apply { includeFontPadding = false; maxLines = 1 }
         val hint = TextView(act)
-        val nav = TextView(act)
         val dots = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER }
         val area = WidgetArea(act, prefs, host, "widgets_w_$id", null)
     }
 
     private val pages = ArrayList<Page>()
-    var current = -1
-        private set
-    val isOpen get() = current >= 0
-    private var titleFont: Typeface = Typeface.SERIF
     private var tone: ColorFilter? = null
     private var homeBmp: Bitmap? = null
     private var insetTop = 0
     private var insetBottom = 0
     private val slop = ViewConfiguration.get(act).scaledTouchSlop
-    private var downX = 0f
-    private var downY = 0f
-    private var handled = false
-    private var animating = false
+    private var anim: ValueAnimator? = null
 
-    /** Told when screens open or close (for the status bar). */
-    var onOpenChanged: ((Boolean) -> Unit)? = null
+    /** 0 = home, h = first widget screen, 2h = second… */
+    var offset = 0f
+        private set
+    val isOpen get() = offset > 0.5f
+
+    /** Called whenever the position changes, so home can slide up in step. */
+    var onOffset: ((Float, Int) -> Unit)? = null
+    /** Called when screens are added, removed, renamed or re-ordered. */
+    var onListChanged: (() -> Unit)? = null
 
     init {
         visibility = View.GONE
         isClickable = true
-        elevation = dp(10).toFloat()
-        setBackgroundColor(0xFF000000.toInt())
+        clipChildren = true
         build()
     }
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).roundToInt()
+    private val h: Int get() = if (height > 0) height else resources.displayMetrics.heightPixels
 
     // ------------------------------------------------------------ saved list
 
@@ -97,7 +102,19 @@ class WidgetScreens(
 
     private fun saveIds(l: List<String>) = prefs.edit().putString("wscreens", l.joinToString(",")).apply()
 
-    private fun name(id: String, i: Int) = prefs.getString("wscr_name_$id", null) ?: if (i == 0) "widgets" else "widgets ${i + 1}"
+    fun name(id: String): String {
+        val i = ids().indexOf(id)
+        return prefs.getString("wscr_name_$id", null) ?: if (i <= 0) "Screen 1" else "Screen ${i + 1}"
+    }
+
+    /** (id, name) from the one nearest home upwards. */
+    fun list(): List<Pair<String, String>> = ids().map { it to name(it) }
+
+    fun describe(id: String): String {
+        val m = prefs.getString("wscr_bg_$id", "blur")
+        val n = pages.firstOrNull { it.id == id }?.area?.count ?: 0
+        return (BACKGROUNDS.firstOrNull { it.first == m }?.second ?: "") + " · " + (if (n == 1) "1 widget" else "$n widgets")
+    }
 
     val areas: List<WidgetArea> get() = pages.map { it.area }
 
@@ -106,8 +123,7 @@ class WidgetScreens(
     private fun build() {
         removeAllViews()
         pages.clear()
-        val list = ids()
-        list.forEachIndexed { i, id ->
+        for (id in ids()) {
             val p = Page(id)
             p.root.addView(p.bg, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
             p.root.addView(p.shade, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
@@ -115,20 +131,8 @@ class WidgetScreens(
             p.root.addView(p.scroll, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
             p.root.addView(p.dots, LayoutParams(dp(14), LayoutParams.WRAP_CONTENT, Gravity.END or Gravity.CENTER_VERTICAL).apply { marginEnd = dp(4) })
 
-            // Header: name + menu
-            val head = LinearLayout(act).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-            p.title.text = name(id, i)
-            p.title.setOnClickListener { rename(p) }
-            head.addView(p.title, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-            head.addView(pill("⋯") { menu(p) })
-            p.col.addView(head, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(6) })
-            p.nav.textSize = 11f
-            p.nav.setTextColor(DIM)
-            p.nav.setPadding(dp(4), 0, 0, dp(14))
-            p.col.addView(p.nav)
-
-            // Widgets
             p.col.addView(p.area.stack, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+            // Only shown while a screen is empty.
             p.hint.apply {
                 text = "+  Add a widget"
                 textSize = 15f
@@ -142,59 +146,30 @@ class WidgetScreens(
                 }
                 setOnClickListener { p.area.pick() }
             }
-            p.col.addView(p.hint, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4) })
-
-            // Spacer, then the tool row at the bottom
-            p.col.addView(View(act), LinearLayout.LayoutParams(1, 0, 1f))
-            val tools = LinearLayout(act).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
-            tools.addView(pill("+ Widget") { p.area.pick() }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-            tools.addView(pill("Background") { backgroundMenu(p) }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(8); marginEnd = dp(8) })
-            tools.addView(pill("+ Screen") { addScreen() }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-            p.col.addView(tools, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(18) })
-
-            p.area.onChanged = { p.hint.visibility = if (p.area.count == 0) View.VISIBLE else View.GONE }
+            p.col.addView(p.hint, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+            p.area.onChanged = {
+                p.hint.visibility = if (p.area.count == 0) View.VISIBLE else View.GONE
+                onListChanged?.invoke()
+            }
             p.area.rebuild()
-            p.root.visibility = View.GONE
             addView(p.root, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
             pages.add(p)
         }
         pages.forEachIndexed { i, p -> decorate(p, i) }
         applyInsets()
-        applyLookAll()
         applyBackgrounds()
-        if (current >= pages.size) current = pages.size - 1
-        if (current >= 0) pages[current].root.visibility = View.VISIBLE
+        setOffset(offset)
     }
 
     private fun decorate(p: Page, i: Int) {
         val n = pages.size
-        p.nav.text = when {
-            n == 1 -> "Swipe down for home"
-            i == n - 1 -> "Swipe down for ${name(pages[i - 1].id, i - 1)}"
-            else -> "Swipe up for ${name(pages[i + 1].id, i + 1)}  ·  down to go back"
-        }
         p.dots.removeAllViews()
         if (n > 1) for (k in n - 1 downTo 0) {
-            // Top dot = highest screen, so the dots match the direction you swipe.
+            // Top dot = highest screen, matching the direction you swipe.
             p.dots.addView(View(act).apply {
                 background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(if (k == i) GOLD else 0x66FFFFFF) }
             }, LinearLayout.LayoutParams(dp(6), dp(6)).apply { topMargin = dp(4); bottomMargin = dp(4) })
         }
-    }
-
-    private fun pill(t: String, onClick: () -> Unit) = TextView(act).apply {
-        text = t
-        textSize = 14f
-        setTextColor(GOLD)
-        gravity = Gravity.CENTER
-        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-        setPadding(dp(16), dp(11), dp(16), dp(11))
-        background = GradientDrawable().apply {
-            cornerRadius = dp(22).toFloat()
-            setColor(0x99100E0C.toInt())
-            setStroke(dp(1), 0x77F3D4A4)
-        }
-        setOnClickListener { onClick() }
     }
 
     // ------------------------------------------------------------ look
@@ -205,22 +180,12 @@ class WidgetScreens(
     }
 
     private fun applyInsets() {
-        for (p in pages) p.col.setPadding(dp(16), insetTop + dp(26), dp(22), insetBottom + dp(22))
+        for (p in pages) p.col.setPadding(dp(16), insetTop + dp(24), dp(22), insetBottom + dp(24))
     }
 
-    fun applyLook(monthFont: Typeface, toneFilter: ColorFilter?) {
-        titleFont = pageTitleFont(act, prefs, monthFont)
+    fun applyLook(toneFilter: ColorFilter?) {
         tone = toneFilter
-        applyLookAll()
         applyBackgrounds()
-    }
-
-    private fun applyLookAll() {
-        for (p in pages) {
-            p.title.typeface = titleFont
-            p.title.textSize = Look.i(prefs, "apps_title_size").toFloat()
-            paintText(p.title, Look.s(prefs, "apps_title_color"))
-        }
     }
 
     fun setHomeWallpaper(bmp: Bitmap?) {
@@ -228,161 +193,232 @@ class WidgetScreens(
         applyBackgrounds()
     }
 
-    /** Re-reads every screen's background (after a new photo is chosen). */
     fun applyBackgrounds() {
         for (p in pages) {
-            val mode = prefs.getString("wscr_bg_${p.id}", "blur") ?: "blur"
-            val photo = if (mode == "photo") WallpaperStore.loadSlot(act, "wscr_${p.id}") else null
+            val m = prefs.getString("wscr_bg_${p.id}", "blur") ?: "blur"
+            val photo = if (m == "photo") WallpaperStore.loadSlot(act, "wscr_${p.id}") else null
             when {
-                mode == "black" -> p.bg.setImageDrawable(null)
+                m == "black" -> p.bg.setImageDrawable(null)
                 photo != null -> p.bg.setImageBitmap(photo)
                 else -> p.bg.setImageBitmap(homeBmp)
             }
+            p.root.setBackgroundColor(0xFF000000.toInt())
             p.bg.colorFilter = tone
             if (Build.VERSION.SDK_INT >= 31) {
-                p.bg.setRenderEffect(if (mode == "blur") RenderEffect.createBlurEffect(dp(28).toFloat(), dp(28).toFloat(), Shader.TileMode.CLAMP) else null)
+                p.bg.setRenderEffect(if (m == "blur") RenderEffect.createBlurEffect(dp(28).toFloat(), dp(28).toFloat(), Shader.TileMode.CLAMP) else null)
             }
-            val dim = prefs.getInt("wscr_dim_${p.id}", if (mode == "blur") 2 else 1)
+            val dim = prefs.getInt("wscr_dim_${p.id}", if (m == "blur") 2 else 1)
             val a = when (dim) { 0 -> 0x00; 1 -> 0x40; 2 -> 0x80; else -> 0xB8 }
             p.shade.background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                 intArrayOf((a shl 24) or 0x0B0907, ((a * 0.7f).toInt() shl 24) or 0x0B0907, (minOf(255, a + 0x30) shl 24) or 0x0B0907))
         }
     }
 
-    // ------------------------------------------------------------ moving between screens
+    // ------------------------------------------------------------ position
 
-    fun open() {
-        if (pages.isEmpty() || animating) return
-        current = 0
-        visibility = View.VISIBLE
-        pages.forEachIndexed { i, p -> p.root.visibility = if (i == 0) View.VISIBLE else View.GONE; p.root.translationY = 0f; p.root.alpha = 1f }
-        pages[0].scroll.scrollTo(0, 0)
-        translationY = height.toFloat().takeIf { it > 0 } ?: resources.displayMetrics.heightPixels.toFloat()
-        animating = true
-        animate().cancel()
-        animate().translationY(0f).setDuration(300).setInterpolator(DecelerateInterpolator(2f)).withEndAction { animating = false }.start()
-        onOpenChanged?.invoke(true)
+    private fun setOffset(o: Float) {
+        offset = o.coerceIn(0f, pages.size * h.toFloat())
+        visibility = if (offset > 0.5f) View.VISIBLE else View.GONE
+        pages.forEachIndexed { i, p -> p.root.translationY = (i + 1) * h - offset }
+        if (offset <= 0.5f) translationX = 0f
+        onOffset?.invoke(offset, h)
     }
+
+    private fun animateTo(page: Int) {
+        val target = page.coerceIn(0, pages.size) * h.toFloat()
+        anim?.cancel()
+        if (abs(target - offset) < 1f) { setOffset(target); return }
+        if (page >= 1 && offset < target) pages[page - 1].scroll.scrollTo(0, 0)
+        anim = ValueAnimator.ofFloat(offset, target).apply {
+            duration = 300
+            interpolator = DecelerateInterpolator(2f)
+            addUpdateListener { setOffset(it.animatedValue as Float) }
+            start()
+        }
+    }
+
+    private var dragStart = 0f
+
+    /** Called by home when the finger starts moving up on the home screen. */
+    fun beginDrag() {
+        anim?.cancel()
+        dragStart = offset
+        pages.firstOrNull()?.scroll?.scrollTo(0, 0)
+    }
+
+    /** dyUp: how far the finger has moved up since the drag began (px). */
+    fun dragTo(dyUp: Float) = setOffset(dragStart + dyUp)
+
+    /** vy: finger speed in px/s, negative = moving up. */
+    fun release(vy: Float) {
+        val cur = offset / h
+        val page = when {
+            vy < -800f -> floor(cur).toInt() + 1
+            vy > 800f -> ceil(cur).toInt() - 1
+            else -> cur.roundToInt()
+        }
+        animateTo(page)
+    }
+
+    fun openFirst() = animateTo(1)
 
     fun close(animate: Boolean = true) {
-        if (!isOpen) return
-        current = -1
-        onOpenChanged?.invoke(false)
-        animate().cancel()
-        if (!animate) { visibility = View.GONE; translationY = 0f; animating = false; return }
-        animating = true
-        animate().translationY(height.toFloat()).setDuration(240).setInterpolator(DecelerateInterpolator())
-            .withEndAction { visibility = View.GONE; translationY = 0f; animating = false }.start()
+        if (animate) animateTo(0) else { anim?.cancel(); setOffset(0f) }
     }
 
-    private fun go(to: Int) {
-        if (animating || to == current) return
-        if (to < 0) { close(); return }
-        if (to >= pages.size) return
-        val from = pages[current]
-        val next = pages[to]
-        val up = to > current
-        val h = height.toFloat()
-        next.root.visibility = View.VISIBLE
-        next.scroll.scrollTo(0, if (up) 0 else next.scroll.getChildAt(0).height)
-        next.root.translationY = if (up) h else -h * 0.35f
-        next.root.alpha = if (up) 1f else 0.4f
-        next.root.bringToFront()
-        if (!up) { from.root.bringToFront() }
-        animating = true
-        from.root.animate().translationY(if (up) -h * 0.35f else h).alpha(if (up) 0.4f else 1f).setDuration(280)
-            .setInterpolator(DecelerateInterpolator(2f)).start()
-        next.root.animate().translationY(0f).alpha(1f).setDuration(280).setInterpolator(DecelerateInterpolator(2f))
-            .withEndAction {
-                from.root.visibility = View.GONE
-                from.root.translationY = 0f
-                from.root.alpha = 1f
-                animating = false
-            }.start()
-        current = to
+    fun show(id: String) {
+        val i = ids().indexOf(id)
+        if (i >= 0) animateTo(i + 1)
     }
 
     fun handleBack(): Boolean {
         if (!isOpen) return false
-        go(current - 1)
+        animateTo((offset / h).roundToInt() - 1)
         return true
     }
 
-    /** Swipe up past the bottom for the next screen; swipe down past the top to go back. */
-    override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
-        if (!isOpen) return false
+    // ------------------------------------------------------------ touch
+
+    private enum class Mode { NONE, VERT, HORZ }
+    private var mode = Mode.NONE
+    private var downX = 0f
+    private var downY = 0f
+    private var lastX = 0f
+    private var velocity: VelocityTracker? = null
+    private var pressX = 0f
+    private var pressY = 0f
+    private val longPress = Runnable {
+        if (mode == Mode.NONE) {
+            performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            quickMenu()
+        }
+    }
+
+    private fun currentPage(): Page? = pages.getOrNull((offset / h).roundToInt() - 1)
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        val vt = velocity ?: VelocityTracker.obtain().also { velocity = it }
         when (ev.actionMasked) {
-            MotionEvent.ACTION_DOWN -> { downX = ev.x; downY = ev.y; handled = false }
-            MotionEvent.ACTION_MOVE -> {
-                if (handled || animating) return handled
-                val dy = ev.y - downY
-                val dx = ev.x - downX
-                if (abs(dy) > dp(64) && abs(dy) > abs(dx) * 1.5f) {
-                    val sc = pages[current].scroll
-                    if (dy < 0 && !sc.canScrollVertically(1) && current < pages.size - 1) {
-                        handled = true; go(current + 1); return true
-                    }
-                    if (dy > 0 && !sc.canScrollVertically(-1)) {
-                        handled = true; go(current - 1); return true
-                    }
-                }
+            MotionEvent.ACTION_DOWN -> {
+                vt.clear()
+                pressX = ev.rawX; pressY = ev.rawY
+                val onWidget = currentPage()?.area?.isOnWidget(ev.rawX, ev.rawY) == true
+                if (!onWidget) postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong())
             }
+            MotionEvent.ACTION_MOVE -> if (abs(ev.rawX - pressX) > slop || abs(ev.rawY - pressY) > slop) removeCallbacks(longPress)
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> removeCallbacks(longPress)
+        }
+        vt.addMovement(ev)
+        return super.dispatchTouchEvent(ev)
+    }
+
+    /** Once the finger has moved far enough, decides whether this is a page swipe. */
+    private fun detect(ev: MotionEvent): Boolean {
+        val dx = ev.x - downX
+        val dy = ev.y - downY
+        if (abs(dy) > slop * 1.5f && abs(dy) > abs(dx)) {
+            val sc = currentPage()?.scroll
+            if (sc == null || (dy < 0 && !sc.canScrollVertically(1)) || (dy > 0 && !sc.canScrollVertically(-1))) {
+                mode = Mode.VERT
+                anim?.cancel()
+                dragStart = offset
+                downY = ev.y
+                return true
+            }
+        } else if (abs(dx) > slop * 1.5f && abs(dx) > abs(dy) * 1.3f) {
+            mode = Mode.HORZ
+            lastX = ev.x
+            return true
         }
         return false
     }
 
+    override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downX = ev.x; downY = ev.y; mode = Mode.NONE
+                if (anim?.isRunning == true) { anim?.cancel(); mode = Mode.VERT; dragStart = offset; return true }
+            }
+            MotionEvent.ACTION_MOVE -> if (mode == Mode.NONE) return detect(ev)
+        }
+        return mode != Mode.NONE
+    }
+
     @SuppressLint("ClickableViewAccessibility")
-    override fun onTouchEvent(ev: MotionEvent): Boolean = true
+    override fun onTouchEvent(ev: MotionEvent): Boolean {
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> { if (mode != Mode.VERT) { downX = ev.x; downY = ev.y; mode = Mode.NONE } }
+            MotionEvent.ACTION_MOVE -> {
+                if (mode == Mode.NONE) detect(ev)
+                when (mode) {
+                    Mode.VERT -> setOffset(dragStart - (ev.y - downY))
+                    Mode.HORZ -> { pager.dragBy(lastX - ev.x); lastX = ev.x }
+                    Mode.NONE -> {}
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                val vt = velocity
+                vt?.computeCurrentVelocity(1000)
+                when (mode) {
+                    Mode.VERT -> release(vt?.yVelocity ?: 0f)
+                    Mode.HORZ -> pager.release(vt?.xVelocity ?: 0f)
+                    Mode.NONE -> {}
+                }
+                mode = Mode.NONE
+            }
+        }
+        return true
+    }
 
-    // ------------------------------------------------------------ menus
-
-    private fun menu(p: Page) {
-        val i = pages.indexOf(p)
-        val items = mutableListOf("Add a widget", "Background", "Darkness", "Rename", "Add a new screen")
-        if (i > 0) items.add("Move down (closer to home)")
-        if (i < pages.size - 1) items.add("Move up")
-        items.add("Remove this screen")
-        act.dialog().setTitle(name(p.id, i))
-            .setItems(items.toTypedArray()) { _, w ->
-                when (items[w]) {
-                    "Add a widget" -> p.area.pick()
-                    "Background" -> backgroundMenu(p)
-                    "Darkness" -> dimMenu(p)
-                    "Rename" -> rename(p)
-                    "Add a new screen" -> addScreen()
-                    "Move down (closer to home)" -> move(p, -1)
-                    "Move up" -> move(p, 1)
-                    "Remove this screen" -> remove(p)
+    private fun quickMenu() {
+        val p = currentPage() ?: return
+        val items = arrayOf("Add a widget", "Screen settings…", "Add a new screen")
+        act.dialog().setTitle(name(p.id))
+            .setItems(items) { _, w ->
+                when (w) {
+                    0 -> p.area.pick()
+                    1 -> act.openCustomise("Screens")
+                    2 -> addScreen()
                 }
             }.show()
     }
 
-    private fun backgroundMenu(p: Page) {
-        val cur = prefs.getString("wscr_bg_${p.id}", "blur")
-        act.dialog().setTitle("Background")
+    // ------------------------------------------------------------ settings (Customise → Screens)
+
+    private fun page(id: String) = pages.firstOrNull { it.id == id }
+
+    fun addWidget(id: String) {
+        val p = page(id) ?: return
+        show(id)
+        p.area.pick()
+    }
+
+    fun backgroundMenu(id: String) {
+        val cur = prefs.getString("wscr_bg_$id", "blur")
+        act.dialog().setTitle("Background for ${name(id)}")
             .setSingleChoiceItems(BACKGROUNDS.map { it.second }.toTypedArray(), BACKGROUNDS.indexOfFirst { it.first == cur }) { d, w ->
                 d.dismiss()
-                val mode = BACKGROUNDS[w].first
-                prefs.edit().putString("wscr_bg_${p.id}", mode).apply()
-                if (mode == "photo") act.pickWallpaper("wscr_${p.id}") else applyBackgrounds()
+                val m = BACKGROUNDS[w].first
+                prefs.edit().putString("wscr_bg_$id", m).apply()
+                if (m == "photo") act.pickWallpaper("wscr_$id") else applyBackgrounds()
+                onListChanged?.invoke()
             }.show()
     }
 
-    private fun dimMenu(p: Page) {
-        val mode = prefs.getString("wscr_bg_${p.id}", "blur")
-        val cur = prefs.getInt("wscr_dim_${p.id}", if (mode == "blur") 2 else 1)
+    fun dimMenu(id: String) {
+        val m = prefs.getString("wscr_bg_$id", "blur")
+        val cur = prefs.getInt("wscr_dim_$id", if (m == "blur") 2 else 1)
         act.dialog().setTitle("Darken the background")
             .setSingleChoiceItems(DIMS.map { it.second }.toTypedArray(), cur) { d, w ->
                 d.dismiss()
-                prefs.edit().putInt("wscr_dim_${p.id}", DIMS[w].first).apply()
+                prefs.edit().putInt("wscr_dim_$id", DIMS[w].first).apply()
                 applyBackgrounds()
             }.show()
     }
 
-    private fun rename(p: Page) {
-        val i = pages.indexOf(p)
+    fun rename(id: String) {
         val input = EditText(act).apply {
-            setText(name(p.id, i))
+            setText(name(id))
             setSelection(text.length)
             setTextColor(CREAM)
         }
@@ -390,9 +426,8 @@ class WidgetScreens(
             .setView(FrameLayout(act).apply { setPadding(dp(22), dp(8), dp(22), 0); addView(input) })
             .setPositiveButton("Save") { _, _ ->
                 val t = input.text.toString().trim()
-                prefs.edit().apply { if (t.isEmpty()) remove("wscr_name_${p.id}") else putString("wscr_name_${p.id}", t) }.apply()
-                p.title.text = name(p.id, i)
-                pages.forEachIndexed { k, q -> decorate(q, k) }
+                prefs.edit().apply { if (t.isEmpty()) remove("wscr_name_$id") else putString("wscr_name_$id", t) }.apply()
+                onListChanged?.invoke()
             }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
@@ -400,41 +435,34 @@ class WidgetScreens(
 
     fun addScreen() {
         val l = ids()
-        val id = java.lang.Long.toString(System.currentTimeMillis(), 36)
-        l.add(id)
+        l.add(java.lang.Long.toString(System.currentTimeMillis(), 36))
         saveIds(l)
-        val was = current
         build()
-        if (was >= 0) {
-            current = was
-            pages.forEachIndexed { i, p -> p.root.visibility = if (i == was) View.VISIBLE else View.GONE }
-            go(pages.size - 1)
-        }
-        act.toastText("New screen added at the top: keep swiping up to reach it")
+        onListChanged?.invoke()
+        act.toastText("Screen added at the top: keep swiping up to reach it")
     }
 
-    private fun move(p: Page, d: Int) {
+    fun move(id: String, d: Int) {
         val l = ids()
-        val i = l.indexOf(p.id)
+        val i = l.indexOf(id)
         val j = i + d
         if (i < 0 || j < 0 || j >= l.size) return
         l.add(j, l.removeAt(i))
         saveIds(l)
-        current = j
         build()
+        onListChanged?.invoke()
     }
 
-    private fun remove(p: Page) {
-        val i = pages.indexOf(p)
-        act.dialog().setTitle("Remove ${name(p.id, i)}?")
+    fun remove(id: String) {
+        act.dialog().setTitle("Remove ${name(id)}?")
             .setMessage(if (pages.size == 1) "Its widgets will be removed. Swiping up will show a fresh, empty screen." else "Its widgets will be removed too. Your apps aren't affected.")
             .setPositiveButton("Remove") { _, _ ->
-                p.area.removeAll()
-                WallpaperStore.clear(act, "wscr_${p.id}")
-                prefs.edit().remove("wscr_name_${p.id}").remove("wscr_bg_${p.id}").remove("wscr_dim_${p.id}").apply()
-                saveIds(ids().filter { it != p.id })
-                current = maxOf(0, i - 1).coerceAtMost(ids().size - 1)
+                page(id)?.area?.removeAll()
+                WallpaperStore.clear(act, "wscr_$id")
+                prefs.edit().remove("wscr_name_$id").remove("wscr_bg_$id").remove("wscr_dim_$id").apply()
+                saveIds(ids().filter { it != id })
                 build()
+                onListChanged?.invoke()
             }
             .setNegativeButton(android.R.string.cancel, null)
             .show()

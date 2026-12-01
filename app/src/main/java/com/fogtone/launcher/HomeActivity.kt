@@ -33,7 +33,9 @@ import android.view.GestureDetector
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
+import android.view.VelocityTracker
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowInsetsController
@@ -188,8 +190,18 @@ class HomeActivity : Activity() {
         appsLayer.addView(appsButton)
 
         // Widget screens: swipe up from home.
-        widgetScreens = WidgetScreens(this, prefs, widgetHost)
-        widgetScreens.onOpenChanged = { updateStatusBar() }
+        widgetScreens = WidgetScreens(this, prefs, widgetHost, pager)
+        var wasOpen = false
+        widgetScreens.onOffset = { off, h ->
+            // Home slides up in step with the widget screen rising in.
+            val t = -minOf(off, h.toFloat())
+            content.translationY = t
+            appsLayer.translationY = t
+            pageDots.alpha = 1f - (off / h).coerceIn(0f, 1f)
+            val open = off > h / 2f
+            if (open != wasOpen) { wasOpen = open; updateStatusBar() }
+        }
+        widgetScreens.onListChanged = { panel?.let { if (it.view.visibility == View.VISIBLE) it.refresh() } }
         root.addView(widgetScreens, root.indexOfChild(drawer), FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 
         // Touch ripple sits above the wallpaper, below the pages.
@@ -375,7 +387,7 @@ class HomeActivity : Activity() {
         }
 
         appsButton.applyLook(titleFont)
-        widgetScreens.applyLook(titleFont, tone)
+        widgetScreens.applyLook(tone)
 
         // Label + dock placement
         layoutBottom()
@@ -485,6 +497,8 @@ class HomeActivity : Activity() {
 
     fun resetAppsButton() = appsButton.resetPosition()
 
+    fun widgetScreensRef(): WidgetScreens = widgetScreens
+
     fun editAppsButtonText() {
         val input = EditText(this).apply {
             setText(prefs.getString("apps_btn_text", null) ?: "all apps")
@@ -554,7 +568,6 @@ class HomeActivity : Activity() {
 
     fun openCustomise(tab: String? = null) {
         closeDrawer(animate = false)
-        widgetScreens.close(animate = false)
         val p = panel ?: CustomisePanel(this, prefs) { icons -> applyLook(icons) }.also {
             panel = it
             root.addView(it.view)
@@ -1142,7 +1155,8 @@ class HomeActivity : Activity() {
                 val dy = e2.y - start.y
                 if (abs(velocityY) < abs(velocityX)) return false
                 if (dy < -dp(60)) {
-                    if (str("swipe_up") == "apps") openDrawer() else widgetScreens.open()
+                    if (homeDrag) return true
+                    if (str("swipe_up") == "apps") openDrawer() else widgetScreens.openFirst()
                     return true
                 }
                 if (dy > dp(60)) {
@@ -1159,7 +1173,52 @@ class HomeActivity : Activity() {
         })
         pager.extraTouch = { ev ->
             if (ev.actionMasked == MotionEvent.ACTION_DOWN) touchFeedback(ev.x, ev.y)
-            if (pager.current == 1) detector.onTouchEvent(ev)
+            if (pager.current == 1) {
+                homeSwipe(ev)
+                detector.onTouchEvent(ev)
+            }
+        }
+    }
+
+    // Dragging up on home pulls the widget screens up with your finger.
+    private var homeDrag = false
+    private var hdX = 0f
+    private var hdY = 0f
+    private var hdOnWidget = false
+    private var hdVelocity: VelocityTracker? = null
+
+    private fun homeSwipe(ev: MotionEvent) {
+        if (str("swipe_up") == "apps") return
+        val vt = hdVelocity ?: VelocityTracker.obtain().also { hdVelocity = it }
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                vt.clear()
+                homeDrag = false
+                hdX = ev.x; hdY = ev.y
+                hdOnWidget = widgets.isOnWidget(ev.rawX, ev.rawY)
+                vt.addMovement(ev)
+            }
+            MotionEvent.ACTION_MOVE -> {
+                vt.addMovement(ev)
+                val dy = ev.y - hdY
+                if (!homeDrag && !hdOnWidget && dy < -ViewConfiguration.get(this).scaledTouchSlop * 1.5f && abs(dy) > abs(ev.x - hdX)) {
+                    homeDrag = true
+                    pager.blockHorizontal = true
+                    hdY = ev.y
+                    widgetScreens.beginDrag()
+                }
+                if (homeDrag) widgetScreens.dragTo(hdY - ev.y)
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                vt.addMovement(ev)
+                if (homeDrag) {
+                    vt.computeCurrentVelocity(1000)
+                    widgetScreens.release(if (ev.actionMasked == MotionEvent.ACTION_UP) vt.yVelocity else 0f)
+                }
+                pager.blockHorizontal = false
+                // Let the fling check above see that this was a drag, then clear it.
+                ui.post { homeDrag = false }
+            }
         }
     }
 
@@ -1178,6 +1237,11 @@ class HomeActivity : Activity() {
             bgNews.alpha = (1f - pos).coerceIn(0f, 1f)
             bgApps.alpha = (pos - 1f).coerceIn(0f, 1f)
             if (::appsLayer.isInitialized) appsLayer.translationX = -(pos - 1f) * root.width
+            if (::widgetScreens.isInitialized && widgetScreens.isOpen) {
+                // Swiping sideways from a widget screen: it slides away like home would.
+                widgetScreens.translationX = -(pos - 1f) * root.width
+                if (abs(pos - 1f) > 0.995f) widgetScreens.close(animate = false) // News / my apps reached: back is home.
+            }
         }
         pager.onPageChanged = { page ->
             updateDots(page)
@@ -1196,7 +1260,7 @@ class HomeActivity : Activity() {
 
     private fun updateStatusBar() {
         val onHome = !::pager.isInitialized || pager.current == 1
-        val screensOpen = ::widgetScreens.isInitialized && widgetScreens.isOpen
+        val screensOpen = ::widgetScreens.isInitialized && widgetScreens.offset > root.height / 2f
         setLightStatusBar(onHome && !drawerOpen && !screensOpen && WallpaperStore.lightTop(str("tone_style")))
     }
 
@@ -1234,7 +1298,7 @@ class HomeActivity : Activity() {
                 when (which) {
                     0 -> openCustomise()
                     1 -> widgets.pick()
-                    2 -> widgetScreens.open()
+                    2 -> widgetScreens.openFirst()
                     3 -> pickWallpaper()
                     4 -> { repo.resetDock(); reloadApps() }
                     5 -> openHomeSettings()

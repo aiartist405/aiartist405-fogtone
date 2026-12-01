@@ -26,7 +26,7 @@ class CustomisePanel(
         private const val GOLD = 0xFFF3D4A4.toInt()
         private const val CREAM = 0xFFF3E6CF.toInt()
         private const val DIM = 0x99F3E6CF.toInt()
-        private val TABS = listOf("Presets", "Date", "Day", "Month", "Time", "Layout", "Dock", "Dock 2", "All apps", "Icons", "My apps", "Wallpaper")
+        private val TABS = listOf("Presets", "Date", "Day", "Month", "Time", "Layout", "Dock", "Dock 2", "Screens", "All apps", "Icons", "My apps", "Wallpaper")
         private const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
         private const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
     }
@@ -183,6 +183,26 @@ class CustomisePanel(
                 slider("Move left / right", "dock2_dx", -200, 200, suffix = "dp")
                 note("Tap a + slot to add an app. Long-press an icon to change or remove it. Each dock moves on its own: moving this one never moves the main dock. When it sits below, the main dock starts just above it.")
             }
+            "Screens" -> {
+                val ws = act.widgetScreensRef()
+                chips("Swiping up on home opens", "swipe_up", listOf("widgets" to "Widget screens", "apps" to "All apps"))
+                for ((id, name) in ws.list().reversed()) {
+                    label(name)
+                    note(ws.describe(id))
+                    buttonRow(listOf(
+                        "Show" to { ws.show(id) },
+                        "+ Widget" to { ws.addWidget(id) },
+                        "Background" to { ws.backgroundMenu(id) },
+                        "Darkness" to { ws.dimMenu(id) },
+                        "Rename" to { ws.rename(id) },
+                        "Move up" to { ws.move(id, 1) },
+                        "Move down" to { ws.move(id, -1) },
+                        "Remove" to { ws.remove(id) }
+                    ))
+                }
+                action("+ Add a screen") { ws.addScreen() }
+                note("Swipe up from home for the first screen and keep swiping up for the next. Swipe left or right on any of them for today's news or my apps. Press and hold an empty space on a screen for quick options, or a widget to resize or remove it. The top of this list is the highest screen.")
+            }
             "All apps" -> {
                 toggle("Show the all apps button", "apps_btn_show")
                 chips("Style", "apps_btn_style", listOf("pill" to "Black & gold pill", "glass" to "Frosted glass", "circle" to "Round icon", "text" to "Just the word"))
@@ -190,7 +210,6 @@ class CustomisePanel(
                 slider("Size", "apps_btn_size", 70, 160, suffix = "%")
                 action("Put it back above the dock") { act.resetAppsButton() }
                 note("Press and hold the button, then drag it anywhere on the home screen. Tap it to see all your apps.")
-                chips("Swiping up on home opens", "swipe_up", listOf("widgets" to "Widget screens", "apps" to "All apps"))
                 toggle("Also show the old bottom label", "label_show")
             }
             "My apps" -> {
@@ -319,6 +338,20 @@ class CustomisePanel(
         // Bring the selected chip into view.
         val sel = views.firstOrNull { it.first == current }?.second
         if (sel != null) hs.post { hs.scrollTo(maxOf(0, sel.left - dp(40)), 0) }
+    }
+
+    /** Redraws the open tab (e.g. after a screen is added or renamed). */
+    fun refresh() = showTabKeepingScroll()
+
+    private fun buttonRow(items: List<Pair<String, () -> Unit>>) {
+        val row = LinearLayout(act).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(6), 0, 0) }
+        for ((t, f) in items) {
+            val tv = chipView(t, null)
+            styleChip(tv, false)
+            tv.setOnClickListener { f() }
+            row.addView(tv, LinearLayout.LayoutParams(WRAP, WRAP).apply { marginEnd = dp(8) })
+        }
+        body.addView(HorizontalScrollView(act).apply { isHorizontalScrollBarEnabled = false; addView(row) })
     }
 
     private fun showTabKeepingScroll() {
