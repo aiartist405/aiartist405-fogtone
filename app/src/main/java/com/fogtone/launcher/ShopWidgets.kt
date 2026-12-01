@@ -158,7 +158,7 @@ class ShopSearchActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(14), 0, dp(6), 0)
-            background = GradientDrawable().apply { setColor(0xFF1E1A12.toInt()); cornerRadius = dp(14); setStroke(dp(1), 0x33F3D58B).toFloat() }
+            background = GradientDrawable().apply { setColor(0xFF1E1A12.toInt()); cornerRadius = dp(14).toFloat(); setStroke(dp(1), 0x33F3D58B) }
         }
         row.addView(ImageView(this).apply { setImageResource(R.drawable.ic_s_search); setColorFilter(gold) }, LinearLayout.LayoutParams(dp(20), dp(20)))
         val input = EditText(this).apply {
