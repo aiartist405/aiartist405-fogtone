@@ -13,4 +13,6 @@
     <string name="w_shop_aliexpress_desc">Search AliExpress and jump to your orders</string>
     <string name="w_shop_temu_label">Shopping · Temu</string>
     <string name="w_shop_temu_desc">Search Temu and jump to your orders</string>
+    <string name="w_vpn_label">Proton VPN button</string>
+    <string name="w_vpn_desc">One tap to connect or disconnect Proton VPN</string>
 </resources>

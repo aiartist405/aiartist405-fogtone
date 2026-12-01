@@ -195,6 +195,14 @@ class HomeActivity : Activity() {
             if (r - l != or - ol || b - t != ob - ot) living.invalidateMask()
         }
 
+        // Keep the Proton VPN button showing the right state.
+        try {
+            getSystemService(android.net.ConnectivityManager::class.java).registerDefaultNetworkCallback(object : android.net.ConnectivityManager.NetworkCallback() {
+                override fun onCapabilitiesChanged(n: android.net.Network, caps: android.net.NetworkCapabilities) { Vpn.refresh(applicationContext) }
+                override fun onLost(n: android.net.Network) { Vpn.refresh(applicationContext) }
+            })
+        } catch (e: Exception) { }
+
         // All-apps button: lives on the home screen and slides with it.
         appsLayer = FrameLayout(this)
         root.addView(appsLayer, root.indexOfChild(pager) + 1, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))

@@ -2,6 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.SET_WALLPAPER" />
     <uses-permission android:name="android.permission.EXPAND_STATUS_BAR" />
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
@@ -20,6 +21,7 @@
         <package android:name="com.amazon.mShop.android.shopping" />
         <package android:name="com.alibaba.aliexpresshd" />
         <package android:name="com.einnovation.temu" />
+        <package android:name="ch.protonvpn.android" />
         <package android:name="com.brave.browser" />
     </queries>
 
@@ -79,6 +81,21 @@
             </intent-filter>
             <meta-data android:name="android.service.wallpaper" android:resource="@xml/lock_wallpaper" />
         </service>
+
+        <!-- Proton VPN one-tap button -->
+        <receiver android:name=".VpnWidget" android:exported="true" android:label="@string/w_vpn_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_vpn" />
+        </receiver>
+        <activity
+            android:name=".VpnToggleActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
         <!-- Shopping widgets -->
         <receiver android:name=".ShopAmazonWidget" android:exported="true" android:label="@string/w_shop_amazon_label">

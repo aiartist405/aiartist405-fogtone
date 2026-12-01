@@ -75,7 +75,22 @@ object Shops {
 
     fun update(ctx: Context, m: AppWidgetManager, ids: IntArray, shop: Shop) {
         val v = RemoteViews(ctx.packageName, R.layout.widget_shop)
-        v.setTextViewText(R.id.s_store, shop.name.uppercase())
+        v.setTextViewText(R.id.s_store, shop.name)
+        // The shop's own logo (its app icon on this phone), in the same gold style as your other icons.
+        val logo = try {
+            val icon = ctx.packageManager.getApplicationIcon(shop.pkg)
+            val prefs = ctx.getSharedPreferences(AppRepo.PREFS, Context.MODE_PRIVATE)
+            val px = (ctx.resources.displayMetrics.density * 68).toInt()
+            IconStyler.styled("shoplogo_" + shop.id, px, Look.s(prefs, "icon_finish"), prefs.getString("icon_mode_shop_" + shop.id, "auto") ?: "auto") { icon }
+        } catch (e: Exception) {
+            null
+        }
+        if (logo != null) {
+            v.setImageViewBitmap(R.id.s_logo, logo)
+            v.setViewVisibility(R.id.s_logo, android.view.View.VISIBLE)
+        } else {
+            v.setViewVisibility(R.id.s_logo, android.view.View.GONE)
+        }
         v.setTextViewText(R.id.s_title, "Search ${shop.name}")
         v.setTextViewText(R.id.s_sub, "Tap to search ${shop.name}")
         val base = shop.id.hashCode() and 0xFFFF
@@ -127,12 +142,12 @@ class ShopSearchActivity : Activity() {
         }
         val d = resources.displayMetrics.density
         fun dp(v: Int) = (v * d).toInt()
-        val gold = 0xFFD9B26A.toInt()
+        val gold = 0xFFF3D58B.toInt()
 
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(18), dp(16), dp(18), dp(18))
-            background = GradientDrawable().apply { setColor(0xFF121212.toInt()); cornerRadius = dp(24).toFloat(); setStroke(dp(1), 0x33FFFFFF) }
+            background = GradientDrawable().apply { setColor(0xF5161410.toInt()); cornerRadius = dp(22).toFloat(); setStroke(dp(1), 0x55F3D58B) }
         }
         box.addView(TextView(this).apply {
             text = shop.name.uppercase()
@@ -143,7 +158,7 @@ class ShopSearchActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(14), 0, dp(6), 0)
-            background = GradientDrawable().apply { setColor(0xFF232323.toInt()); cornerRadius = dp(16).toFloat() }
+            background = GradientDrawable().apply { setColor(0xFF1E1A12.toInt()); cornerRadius = dp(14); setStroke(dp(1), 0x33F3D58B).toFloat() }
         }
         row.addView(ImageView(this).apply { setImageResource(R.drawable.ic_s_search); setColorFilter(gold) }, LinearLayout.LayoutParams(dp(20), dp(20)))
         val input = EditText(this).apply {
