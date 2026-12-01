@@ -121,6 +121,7 @@ class HomeActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        CrashLog.install(this)
         setupWindow()
         setContentView(R.layout.activity_home)
 
@@ -178,6 +179,7 @@ class HomeActivity : Activity() {
         setupDrawer()
         applyLook(icons = false)
         loadWallpaper()
+        ui.post { showCrashReport() }
     }
 
     override fun onResume() {
@@ -252,18 +254,20 @@ class HomeActivity : Activity() {
         monthText.textSize = int("month_size").toFloat()
         monthText.rotation = int("month_tilt").toFloat()
         setTextColour(monthText, str("month_color"))
-        (monthText.layoutParams as LinearLayout.LayoutParams).apply {
-            marginStart = dp(int("month_dx"))
-            topMargin = dp(int("month_dy"))
-        }
-        monthText.requestLayout()
+        // Re-set the params (not just edit them) so Android re-reads start/end margins.
+        val mlp = monthText.layoutParams as LinearLayout.LayoutParams
+        mlp.marginStart = dp(int("month_dx"))
+        mlp.leftMargin = mlp.marginStart
+        mlp.topMargin = dp(int("month_dy"))
+        monthText.layoutParams = mlp
 
         // Time
         timeText.typeface = Fonts.get(this, str("time_font"), int("time_weight"))
         timeText.textSize = int("time_size").toFloat()
         setTextColour(timeText, str("time_color"))
-        (timeText.layoutParams as LinearLayout.LayoutParams).topMargin = dp(int("time_gap"))
-        timeText.requestLayout()
+        val tlp = timeText.layoutParams as LinearLayout.LayoutParams
+        tlp.topMargin = dp(int("time_gap"))
+        timeText.layoutParams = tlp
 
         // Clock position
         val g = when (str("clock_align")) {
@@ -271,9 +275,11 @@ class HomeActivity : Activity() {
             "right" -> Gravity.END
             else -> Gravity.START
         }
-        (clockBlock.layoutParams as LinearLayout.LayoutParams).gravity = g
+        val clp = clockBlock.layoutParams as LinearLayout.LayoutParams
+        clp.gravity = g
+        clockBlock.layoutParams = clp
         clockBlock.gravity = g
-        clockBlock.requestLayout()
+        clockBlock.translationX = dp(int("clock_dx")).toFloat()
 
         // Wallpaper grade
         val style = str("tone_style")
@@ -470,7 +476,7 @@ class HomeActivity : Activity() {
         val now = Calendar.getInstance().time
         val loc = Locale.getDefault()
         dateText.text = SimpleDateFormat(if (bool("date_zero")) "dd" else "d", loc).format(now)
-        monthText.text = SimpleDateFormat("LLLL", loc).format(now).lowercase(loc)
+        monthText.text = monthName(now, loc, str("month_format"))
         val use24 = when (str("time_format")) {
             "24" -> true
             "12" -> false
@@ -482,6 +488,24 @@ class HomeActivity : Activity() {
             else -> "h:mm"
         }
         timeText.text = SimpleDateFormat(pattern, loc).format(now).lowercase(loc)
+    }
+
+    // ---------------------------------------------------------------- crash report
+
+    private fun showCrashReport() {
+        val report = CrashLog.take(this) ?: return
+        dialog().setTitle("Fogtone closed unexpectedly")
+            .setMessage(
+                "Sorry about that. Tap Copy and paste the details to whoever is fixing the app.\n\n" +
+                        report.take(1200)
+            )
+            .setPositiveButton("Copy details") { _, _ ->
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                cm?.setPrimaryClip(android.content.ClipData.newPlainText("Fogtone crash", report))
+                toast("Copied")
+            }
+            .setNegativeButton("Dismiss", null)
+            .show()
     }
 
     // ---------------------------------------------------------------- wallpaper
@@ -984,5 +1008,20 @@ class HomeActivity : Activity() {
             v.findViewById<TextView>(R.id.label).text = e.label
             return v
         }
+    }
+}
+
+/** Month in the chosen style: december / December / DECEMBER / dec / Dec / DEC. */
+fun monthName(date: java.util.Date, loc: Locale, format: String): String {
+    val full = SimpleDateFormat("LLLL", loc).format(date)
+    val short = SimpleDateFormat("LLL", loc).format(date).trimEnd('.')
+    fun title(x: String) = x.lowercase(loc).replaceFirstChar { it.titlecase(loc) }
+    return when (format) {
+        "full_title" -> title(full)
+        "full_upper" -> full.uppercase(loc)
+        "short_lower" -> short.lowercase(loc)
+        "short_title" -> title(short)
+        "short_upper" -> short.uppercase(loc)
+        else -> full.lowercase(loc)
     }
 }

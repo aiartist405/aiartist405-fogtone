@@ -117,6 +117,10 @@ class CustomisePanel(
                 toggle("Leading zero (01 instead of 1)", "date_zero")
             }
             "Month" -> {
+                val now = java.util.Date()
+                val loc = java.util.Locale.getDefault()
+                chips("Style", "month_format", listOf("full_lower", "full_title", "full_upper", "short_lower", "short_title", "short_upper")
+                    .map { it to monthName(now, loc, it) })
                 fontChips("Font", "month_font")
                 slider("Size", "month_size", 18, 110, suffix = "sp")
                 colourChips("Colour", "month_color")
@@ -136,6 +140,7 @@ class CustomisePanel(
             "Layout" -> {
                 chips("Clock position", "clock_align", listOf("left" to "Left", "center" to "Centre", "right" to "Right"))
                 slider("Clock height from top", "clock_top", 0, 70, suffix = "%")
+                slider("Move clock left / right", "clock_dx", -200, 200, suffix = "dp")
                 toggle("Show bottom label", "label_show")
                 action("Edit label text") { act.editLabel() }
                 label("Touch effects (tap empty space)")

@@ -185,7 +185,7 @@ object Buttons {
 object Look {
     val STR = mapOf(
         "date_font" to "sys_sans", "date_color" to "ink",
-        "month_font" to "sys_cursive", "month_color" to "gold",
+        "month_font" to "sys_cursive", "month_color" to "gold", "month_format" to "full_lower",
         "time_font" to "sys_sans", "time_color" to "ink", "time_format" to "phone",
         "clock_align" to "left",
         "dock_align" to "right", "dock_layout" to "4x2",
@@ -196,7 +196,7 @@ object Look {
         "date_weight" to 700, "date_size" to 88,
         "month_size" to 46, "month_tilt" to -7, "month_dx" to -30, "month_dy" to 26,
         "time_weight" to 600, "time_size" to 34, "time_gap" to 0,
-        "clock_top" to 9,
+        "clock_top" to 9, "clock_dx" to 0,
         "dock_raise" to 0, "dock_size" to 46, "dock_gap" to 5, "icon_scale" to 58,
         "tone" to 100
     )

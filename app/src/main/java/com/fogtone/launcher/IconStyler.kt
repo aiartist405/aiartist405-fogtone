@@ -31,12 +31,17 @@ object IconStyler {
     private val shadeGlyph = grey(0.62f, 1.0f, 1.4f)
     private val shadeFull = grey(0.30f, 1.0f, 1.1f)
 
+    /**
+     * Synchronized: app icons (especially vector "themed" icons) share internal state and
+     * crash if two threads draw them at once. Only one icon is rendered at a time.
+     */
+    @Synchronized
     fun styled(key: String, size: Int, finish: String, loader: () -> Drawable): Bitmap {
         val cacheKey = "$key@$size@$finish"
         cache[cacheKey]?.let { return it }
         val bmp = try {
             render(loader().mutate(), size, finish)
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         }
         cache[cacheKey] = bmp
