@@ -108,17 +108,17 @@ object GoldFrames {
     // --------------------------------------------------------------- drawing
 
     fun draw(c: Canvas, styleIn: String, w: Float, h: Float, d: Float, finish: String, thickDp: Float) {
-        val style = normalise(styleIn)
-        if (style == "none") return
+        val kind = normalise(styleIn)
+        if (kind == "none") return
         val m = metal(finish)
         val t = thickDp * d
-        val o = outside(style).map { it * d }
-        val rDp = radius(style, w / d, h / d)
+        val o = outside(kind).map { it * d }
+        val rDp = radius(kind, w / d, h / d)
 
         // Rim outline at a given distance in from the rim's outer edge.
         fun shape(inset: Float): Path {
             val rect = RectF(o[0] + inset, o[1] + inset, w - o[2] - inset, h - o[3] - inset)
-            return if (style == "hud") {
+            return if (kind == "hud") {
                 val k = max(4f * d, 16f * d - inset * 0.6f)
                 Path().apply {
                     moveTo(rect.left + k, rect.top); lineTo(rect.right - k, rect.top); lineTo(rect.right, rect.top + k)
@@ -138,7 +138,7 @@ object GoldFrames {
         }
         c.save(); c.translate(0f, 2.2f * d); c.drawPath(shape(t / 2), sh); c.restore()
 
-        ornamentsBehind(c, style, w, h, d, t, o, m)
+        ornamentsBehind(c, kind, w, h, d, t, o, m)
 
         // The tube: thin rings shaded across the rim's width.
         val n = max(8, (t / d * 1.4f).toInt())
@@ -160,7 +160,7 @@ object GoldFrames {
         c.drawPath(shape(0.3f * d), edge)
         c.drawPath(shape(t - 0.3f * d), edge)
 
-        if (style == "bezel") {
+        if (kind == "bezel") {
             // Inner groove and a fine second gold line, like a set stone.
             val groove = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2.2f * d; color = 0xB3000000.toInt() }
             c.drawPath(shape(t + 1.2f * d), groove)
@@ -168,7 +168,7 @@ object GoldFrames {
             c.drawPath(shape(t + 3f * d), fine)
         }
 
-        ornamentsFront(c, style, w, h, d, t, o, m)
+        ornamentsFront(c, kind, w, h, d, t, o, m)
     }
 
     private fun goldFill(m: Metal, top: Float, bottom: Float) = Paint(Paint.ANTI_ALIAS_FLAG).apply {
