@@ -51,8 +51,8 @@ object GoldFrames {
         return LinearGradient(0f, 0f, w, h, stops, floatArrayOf(0f, 0.22f, 0.45f, 0.62f, 0.82f, 1f), Shader.TileMode.MIRROR)
     }
 
-    fun draw(c: Canvas, style: String, w: Float, h: Float, d: Float, finish: String) {
-        if (style == "none") return
+    fun draw(c: Canvas, kind: String, w: Float, h: Float, d: Float, finish: String) {
+        if (kind == "none") return
         val metal = Paint(Paint.ANTI_ALIAS_FLAG).apply { shader = gold(w * 0.7f, h * 0.7f, finish); style = Paint.Style.STROKE; strokeJoin = Paint.Join.ROUND; strokeCap = Paint.Cap.ROUND }
         val metalFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { shader = gold(w * 0.7f, h * 0.7f, finish); style = Paint.Style.FILL }
         val shadow = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x99000000.toInt(); style = Paint.Style.STROKE; strokeJoin = Paint.Join.ROUND; strokeCap = Paint.Cap.ROUND }
@@ -78,7 +78,7 @@ object GoldFrames {
             moveTo(l + k, t); lineTo(r - k, t); lineTo(r, t + k); lineTo(r, b - k); lineTo(r - k, b); lineTo(l + k, b); lineTo(l, b - k); lineTo(l, t + k); close()
         }
 
-        when (style) {
+        when (kind) {
             "classic" -> {
                 val o = 2.5f * d
                 stroke(Path().apply { addRoundRect(RectF(o, o, w - o, h - o), 20 * d, 20 * d, Path.Direction.CW) }, 3f * d)
