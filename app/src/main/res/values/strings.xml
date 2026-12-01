@@ -3,4 +3,6 @@
     <string name="app_name">Fogtone</string>
     <string name="default_label">all apps</string>
     <string name="search_hint">Search apps</string>
+    <string name="w_train_label">Train to Leeds</string>
+    <string name="w_train_desc">Dewsbury to Leeds: book in Uber or see train times</string>
 </resources>

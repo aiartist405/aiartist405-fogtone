@@ -91,6 +91,7 @@ class HomeActivity : Activity() {
     private lateinit var labelText: TextView
     private lateinit var dock: GridLayout
     private lateinit var dock2: GridLayout
+    private lateinit var widgets: WidgetArea
     private lateinit var drawer: LinearLayout
     private lateinit var search: EditText
     private lateinit var grid: GridView
@@ -163,6 +164,8 @@ class HomeActivity : Activity() {
         grid = findViewById(R.id.grid)
 
         labelText.text = prefs.getString(KEY_LABEL, getString(R.string.default_label))
+        widgets = WidgetArea(this, prefs, content)
+        widgets.place()
 
         // Side pages
         newsPage = NewsPage(this, prefs, findViewById(R.id.newsPage))
@@ -226,8 +229,14 @@ class HomeActivity : Activity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        widgets.start()
+    }
+
     override fun onStop() {
         super.onStop()
+        widgets.stop()
         closeDrawer(animate = false)
     }
 
@@ -650,6 +659,7 @@ class HomeActivity : Activity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (widgets.onResult(requestCode, resultCode, data)) return
         if (requestCode == REQ_PICK && resultCode == RESULT_OK) {
             val uri = data?.data ?: return
             val (w, h) = screenSize()
@@ -1065,6 +1075,7 @@ class HomeActivity : Activity() {
 
             override fun onFling(e1: MotionEvent?, e2: MotionEvent, velocityX: Float, velocityY: Float): Boolean {
                 val start = e1 ?: return false
+                if (widgets.isOnWidget(start.rawX, start.rawY)) return false
                 val dy = e2.y - start.y
                 if (abs(velocityY) < abs(velocityX)) return false
                 if (dy < -dp(60)) {
@@ -1077,6 +1088,7 @@ class HomeActivity : Activity() {
             }
 
             override fun onLongPress(e: MotionEvent) {
+                if (widgets.isOnWidget(e.rawX, e.rawY)) return
                 root.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                 showSettings()
             }
@@ -1145,6 +1157,7 @@ class HomeActivity : Activity() {
     private fun showSettings() {
         val items = arrayOf(
             "Customise look (fonts, sizes, dock, icons)…",
+            "Add a widget…",
             "Choose wallpaper photo",
             "Reset dock apps to defaults",
             "Set Fogtone as default home app"
@@ -1153,9 +1166,10 @@ class HomeActivity : Activity() {
             .setItems(items) { _, which ->
                 when (which) {
                     0 -> openCustomise()
-                    1 -> pickWallpaper()
-                    2 -> { repo.resetDock(); reloadApps() }
-                    3 -> openHomeSettings()
+                    1 -> widgets.pick()
+                    2 -> pickWallpaper()
+                    3 -> { repo.resetDock(); reloadApps() }
+                    4 -> openHomeSettings()
                 }
             }.show()
     }
