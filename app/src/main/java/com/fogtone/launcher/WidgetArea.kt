@@ -49,7 +49,50 @@ class WidgetArea(
     }
 
     /** One saved widget: id, width in ‰ of the row, height in dp. */
-    private data class Item(val id: Int, var w: Int, var h: Int, var frame: String = "default")
+    private data class Item(val id: Int, var w: Int, var h: Int, var frame: String = "default", var tint: String = "off")
+
+    /** Recolour another app's widget so it matches the theme (it's a filter over the whole widget). */
+    private val TINTS = listOf("off" to "Original colours", "gold" to "Black & gold", "gold_bold" to "Black & gold, high contrast", "silver" to "Black & silver", "dim" to "Darker")
+
+    private fun tintFilter(id: String): android.graphics.ColorMatrixColorFilter? {
+        val lr = 0.2126f; val lg = 0.7152f; val lb = 0.0722f
+        fun duo(r: Float, g: Float, b: Float, contrast: Float, offset: Float): android.graphics.ColorMatrixColorFilter {
+            val o = offset * 255f
+            return android.graphics.ColorMatrixColorFilter(floatArrayOf(
+                r * lr * contrast, r * lg * contrast, r * lb * contrast, 0f, r * o,
+                g * lr * contrast, g * lg * contrast, g * lb * contrast, 0f, g * o,
+                b * lr * contrast, b * lg * contrast, b * lb * contrast, 0f, b * o,
+                0f, 0f, 0f, 1f, 0f
+            ))
+        }
+        val gold = when (Look.s(prefs, "icon_finish")) {
+            "rose" -> floatArrayOf(1f, 0.8f, 0.72f)
+            "silver" -> floatArrayOf(0.95f, 0.96f, 0.98f)
+            "champagne" -> floatArrayOf(1f, 0.93f, 0.8f)
+            "bronze" -> floatArrayOf(1f, 0.74f, 0.48f)
+            else -> floatArrayOf(1f, 0.86f, 0.56f)
+        }
+        return when (id) {
+            "gold" -> duo(gold[0], gold[1], gold[2], 1.3f, -0.06f)
+            "gold_bold" -> duo(gold[0], gold[1], gold[2], 1.75f, -0.28f)
+            "silver" -> duo(0.95f, 0.96f, 0.98f, 1.2f, -0.05f)
+            "dim" -> android.graphics.ColorMatrixColorFilter(android.graphics.ColorMatrix().apply { setScale(0.7f, 0.7f, 0.7f, 1f) })
+            else -> null
+        }
+    }
+
+    private fun tintDialog(id: Int) {
+        val list = saved()
+        val pos = list.indexOfFirst { it.id == id }
+        if (pos < 0) return
+        act.dialog().setTitle("Widget colours")
+            .setSingleChoiceItems(TINTS.map { it.second }.toTypedArray(), TINTS.indexOfFirst { it.first == list[pos].tint }.coerceAtLeast(0)) { d, which ->
+                d.dismiss()
+                list[pos].tint = TINTS[which].first
+                save(list)
+                rebuild()
+            }.show()
+    }
 
     /** Lays widgets out left to right, wrapping into rows, like a phone's widget grid. */
     inner class FlowStack(ctx: Context) : ViewGroup(ctx) {
@@ -234,12 +277,12 @@ class WidgetArea(
         (prefs.getString(KEY, "") ?: "").split(",").filter { it.contains(":") }.mapNotNull {
             val parts = it.split(":")
             val id = parts[0].toIntOrNull() ?: return@mapNotNull null
-            if (parts.size >= 3) Item(id, (parts[1].toIntOrNull() ?: 1000).coerceIn(200, 1000), (parts[2].toIntOrNull() ?: 180).coerceIn(50, 800), parts.getOrNull(3) ?: "default")
+            if (parts.size >= 3) Item(id, (parts[1].toIntOrNull() ?: 1000).coerceIn(200, 1000), (parts[2].toIntOrNull() ?: 180).coerceIn(50, 800), parts.getOrNull(3) ?: "default", parts.getOrNull(4) ?: "off")
             else Item(id, 1000, OLD_SIZES[(parts.getOrNull(1)?.toIntOrNull() ?: 1).coerceIn(0, OLD_SIZES.size - 1)])
         }.toMutableList()
 
     private fun save(list: List<Item>) =
-        prefs.edit().putString(KEY, list.joinToString(",") { "${it.id}:${it.w}:${it.h}:${it.frame}" }).apply()
+        prefs.edit().putString(KEY, list.joinToString(",") { "${it.id}:${it.w}:${it.h}:${it.frame}:${it.tint}" }).apply()
 
     // ------------------------------------------------------------ lifecycle
 
@@ -301,6 +344,7 @@ class WidgetArea(
                 }
             }
             window.addView(hv, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+            tintFilter(item.tint)?.let { f -> hv.setLayerType(View.LAYER_TYPE_HARDWARE, android.graphics.Paint().apply { colorFilter = f }) }
             window.addView(WidgetShine(act, prefs), FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
             frame.addView(window, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT).apply {
                 setMargins(dp(ins[0]), dp(ins[1]), dp(ins[2]), dp(ins[3]))
@@ -355,7 +399,7 @@ class WidgetArea(
         if (pos < 0) return
         val label = mgr.getAppWidgetInfo(id)?.loadLabel(act.packageManager) ?: "Widget"
         val top = (prefs.getString(KEY_PLACE, "top") ?: "top") == "top"
-        val items = mutableListOf("Resize", "Quick sizes…", "Frame…")
+        val items = mutableListOf("Resize", "Quick sizes…", "Frame…", "Colours…")
         if (pos > 0) items.add("Move earlier")
         if (pos < list.size - 1) items.add("Move later")
         if (content != null) items.add(if (top) "Show widgets above the docks" else "Show widgets under the clock")
@@ -368,6 +412,7 @@ class WidgetArea(
                     "Resize" -> frameFor(id)?.startResize()
                     "Quick sizes…" -> sizeDialog(id)
                     "Frame…" -> frameDialog(id)
+                    "Colours…" -> tintDialog(id)
                     "Move earlier" -> { list.add(pos - 1, list.removeAt(pos)); save(list); rebuild() }
                     "Move later" -> { list.add(pos + 1, list.removeAt(pos)); save(list); rebuild() }
                     "Show widgets above the docks" -> { prefs.edit().putString(KEY_PLACE, "bottom").apply(); place() }
