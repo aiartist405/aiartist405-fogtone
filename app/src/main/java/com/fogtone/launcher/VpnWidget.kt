@@ -98,12 +98,16 @@ object Vpn {
             c.drawArc(RectF(arc.left, arc.top + dy, arc.right, arc.bottom + dy), -60f, 300f, false, glyph)
             c.drawLine(cx, cx - gr * 1.15f + dy, cx, cx - gr * 0.15f + dy, glyph)
         }
-        drawGlyph(0x55FFFFFF, size * 0.008f)
-        drawGlyph(if (on) 0xFF2A1C06.toInt() else 0xFF1A130A.toInt(), 0f)
         if (on) {
-            glyph.maskFilter = BlurMaskFilter(size * 0.02f, BlurMaskFilter.Blur.OUTER)
-            drawGlyph(LockScene.alpha(0xFFFFF6D8.toInt(), 0.7f), 0f)
+            // On: the power symbol lights up white, with a soft glow.
+            glyph.maskFilter = BlurMaskFilter(size * 0.025f, BlurMaskFilter.Blur.NORMAL)
+            drawGlyph(LockScene.alpha(0xFFFFFFFF.toInt(), 0.85f), 0f)
             glyph.maskFilter = null
+            drawGlyph(0xFFFFFFFF.toInt(), 0f)
+        } else {
+            // Off: dark, engraved into the gold, with a light lip below.
+            drawGlyph(0x55FFFFFF, size * 0.008f)
+            drawGlyph(0xFF1A130A.toInt(), 0f)
         }
         return b
     }
