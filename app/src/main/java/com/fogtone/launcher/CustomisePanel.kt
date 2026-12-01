@@ -150,11 +150,11 @@ class CustomisePanel(
             }
             "Dock" -> {
                 chips("Dock position", "dock_align", listOf("left" to "Left", "center" to "Centre", "right" to "Right"))
-                chips("Arrangement", "dock_layout", listOf("4x2" to "4 × 2", "2x4" to "2 × 4", "4x1" to "4 × 1"))
+                chips("Arrangement", "dock_layout", listOf("4x2" to "4 × 2", "2x4" to "2 × 4", "4x1" to "4 × 1", "3x2" to "3 × 2 (bigger)", "3x1" to "3 × 1 (biggest)"))
                 slider("Raise dock", "dock_raise", 0, 450, suffix = "dp")
-                slider("Button size", "dock_size", 34, 76, suffix = "dp")
+                slider("Button size", "dock_size", 34, 120, suffix = "dp")
                 slider("Spacing", "dock_gap", 1, 18, suffix = "dp")
-                note("Long-press a dock icon to change the app in it.")
+                note("Long-press a dock icon to change the app in it. The icon size inside each button is under Icons. Big buttons shrink to fit your screen if needed. 3 × 2 and 3 × 1 show the first 6 or 3 dock apps.")
             }
             "Icons" -> {
                 chips("Metal finish", "icon_finish", Finish.OPTIONS, icons = true)

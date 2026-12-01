@@ -11,15 +11,25 @@ android {
         applicationId = "com.fogtone.launcher"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "1.5"
+        versionCode = 6
+        versionName = "1.6"
+    }
+
+    signingConfigs {
+        // A fixed key kept in the repo, so every new build installs over the last one
+        // (keeps your layout, sections and wallpapers).
+        create("fogtone") {
+            storeFile = file("fogtone.keystore")
+            storePassword = "fogtone-app"
+            keyAlias = "fogtone"
+            keyPassword = "fogtone-app"
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
-            // Signed with the debug key so the release APK can be sideloaded straight away.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("fogtone")
         }
     }
 

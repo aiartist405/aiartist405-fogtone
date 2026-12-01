@@ -605,6 +605,9 @@ class HomeActivity : Activity() {
 
     fun iconFor(e: AppEntry): Bitmap = IconStyler.styled(e.key, iconPx, str("icon_finish")) { repo.icon(e) }
 
+    /** A sharper copy for big dock buttons. */
+    fun iconFor(e: AppEntry, px: Int): Bitmap = IconStyler.styled(e.key, px, str("icon_finish")) { repo.icon(e) }
+
     fun styleButton(frame: View, icon: View, sizePx: Int) {
         val style = str("button_style")
         frame.background = Buttons.background(style, str("button_shape"), sizePx, maxOf(1, dp(1)))
@@ -622,20 +625,25 @@ class HomeActivity : Activity() {
         val (cols, rows, count) = when (str("dock_layout")) {
             "2x4" -> Triple(2, 4, 8)
             "4x1" -> Triple(4, 1, 4)
+            "3x2" -> Triple(3, 2, 6)
+            "3x1" -> Triple(3, 1, 3)
             else -> Triple(4, 2, 8)
         }
         dock.rowCount = rows
         dock.columnCount = cols
-        val size = dp(int("dock_size"))
         val margin = dp(int("dock_gap"))
+        // Never wider than the screen, however big the buttons are set.
+        val fit = (resources.displayMetrics.widthPixels - dp(28)) / cols - 2 * margin
+        val size = minOf(dp(int("dock_size")), fit)
+        val iconSize = (size * int("icon_scale") / 100f).toInt().coerceAtLeast(dp(12))
         for (i in 0 until count) {
             val e = dockSlots[i]
             val btn = FrameLayout(this)
             val iv = ImageView(this)
-            btn.addView(iv, FrameLayout.LayoutParams(size / 2, size / 2, Gravity.CENTER))
+            btn.addView(iv, FrameLayout.LayoutParams(iconSize, iconSize, Gravity.CENTER))
             styleButton(btn, iv, size)
             if (e != null) {
-                iv.setImageBitmap(iconFor(e))
+                iv.setImageBitmap(iconFor(e, maxOf(iconPx, iconSize)))
             } else {
                 iv.setImageResource(R.drawable.ic_plus)
                 iv.alpha = 0.35f
