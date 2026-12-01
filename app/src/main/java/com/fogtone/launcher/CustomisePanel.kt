@@ -1,0 +1,376 @@
+package com.fogtone.launcher
+
+import android.content.SharedPreferences
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.view.Gravity
+import android.view.ViewGroup
+import android.widget.HorizontalScrollView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.SeekBar
+import android.widget.Switch
+import android.widget.TextView
+import kotlin.math.roundToInt
+
+/**
+ * The "Customise" sheet. Every change is saved straight away and shown live on the
+ * home screen behind it. [onChange] is called with true when icons must be re-rendered.
+ */
+class CustomisePanel(
+    private val act: HomeActivity,
+    private val prefs: SharedPreferences,
+    private val onChange: (icons: Boolean) -> Unit
+) {
+    companion object {
+        private const val GOLD = 0xFFF3D4A4.toInt()
+        private const val CREAM = 0xFFF3E6CF.toInt()
+        private const val DIM = 0x99F3E6CF.toInt()
+        private val TABS = listOf("Presets", "Date", "Month", "Time", "Layout", "Dock", "Icons", "Wallpaper")
+        private const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
+        private const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
+    }
+
+    val view: LinearLayout = LinearLayout(act)
+    private val body = LinearLayout(act)
+    private val scroll = ScrollView(act)
+    private val tabViews = ArrayList<TextView>()
+    var atTop = false
+        private set
+    private var currentTab = "Presets"
+
+    init {
+        view.orientation = LinearLayout.VERTICAL
+        view.isClickable = true
+        view.isFocusable = true
+        view.elevation = dp(16).toFloat()
+
+        // Header
+        val header = LinearLayout(act).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(20), dp(14), dp(10), dp(4))
+        }
+        header.addView(TextView(act).apply {
+            text = "Customise"
+            textSize = 19f
+            setTextColor(GOLD)
+            typeface = Typeface.create("sans-serif", Typeface.BOLD)
+        }, LinearLayout.LayoutParams(0, WRAP, 1f))
+        header.addView(headerButton("⇅") { atTop = !atTop; act.placePanel() })
+        header.addView(headerButton("Reset") {
+            Look.reset(prefs)
+            onChange(true)
+            showTab(currentTab)
+        })
+        header.addView(headerButton("Done") { act.closeCustomise() })
+        view.addView(header)
+
+        // Tabs
+        val tabRow = LinearLayout(act).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(16), dp(6), dp(16), dp(10))
+        }
+        for (t in TABS) {
+            val tv = chipView(t, null)
+            tv.setOnClickListener { showTab(t) }
+            tabRow.addView(tv, LinearLayout.LayoutParams(WRAP, WRAP).apply { marginEnd = dp(8) })
+            tabViews.add(tv)
+        }
+        view.addView(HorizontalScrollView(act).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(tabRow)
+        })
+
+        // Body
+        body.orientation = LinearLayout.VERTICAL
+        body.setPadding(dp(20), 0, dp(20), dp(24))
+        scroll.isVerticalScrollBarEnabled = false
+        scroll.addView(body, ViewGroup.LayoutParams(MATCH, WRAP))
+        view.addView(scroll, LinearLayout.LayoutParams(MATCH, 0, 1f))
+
+        showTab("Presets")
+    }
+
+    fun updateBackground() {
+        val r = dp(26).toFloat()
+        view.background = GradientDrawable().apply {
+            setColor(0xF2141210.toInt())
+            cornerRadii = if (atTop) floatArrayOf(0f, 0f, 0f, 0f, r, r, r, r)
+            else floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+        }
+    }
+
+    // ------------------------------------------------------------ tabs
+
+    private fun showTab(t: String) {
+        currentTab = t
+        tabViews.forEach { styleChip(it, it.text == t) }
+        body.removeAllViews()
+        when (t) {
+            "Presets" -> presets()
+            "Date" -> {
+                fontChips("Font", "date_font")
+                weightSlider("Boldness", "date_weight", "date_font")
+                slider("Size", "date_size", 40, 170, suffix = "sp")
+                colourChips("Colour", "date_color")
+                toggle("Leading zero (01 instead of 1)", "date_zero")
+            }
+            "Month" -> {
+                fontChips("Font", "month_font")
+                slider("Size", "month_size", 18, 110, suffix = "sp")
+                colourChips("Colour", "month_color")
+                slider("Tilt", "month_tilt", -25, 25, suffix = "°")
+                slider("Move left / right", "month_dx", -140, 80, suffix = "dp")
+                slider("Move up / down", "month_dy", -40, 120, suffix = "dp")
+            }
+            "Time" -> {
+                fontChips("Font", "time_font")
+                weightSlider("Boldness", "time_weight", "time_font")
+                slider("Size", "time_size", 14, 110, suffix = "sp")
+                colourChips("Colour", "time_color")
+                chips("Format", "time_format", listOf("phone" to "Follow phone", "12" to "12-hour", "24" to "24-hour"))
+                toggle("Show am / pm (12-hour)", "time_ampm")
+                slider("Space below date", "time_gap", -40, 80, suffix = "dp")
+            }
+            "Layout" -> {
+                chips("Clock position", "clock_align", listOf("left" to "Left", "center" to "Centre", "right" to "Right"))
+                slider("Clock height from top", "clock_top", 0, 70, suffix = "%")
+                toggle("Show bottom label", "label_show")
+                action("Edit label text") { act.editLabel() }
+            }
+            "Dock" -> {
+                chips("Dock position", "dock_align", listOf("left" to "Left", "center" to "Centre", "right" to "Right"))
+                chips("Arrangement", "dock_layout", listOf("4x2" to "4 × 2", "2x4" to "2 × 4", "4x1" to "4 × 1"))
+                slider("Raise dock", "dock_raise", 0, 450, suffix = "dp")
+                slider("Button size", "dock_size", 34, 76, suffix = "dp")
+                slider("Spacing", "dock_gap", 1, 18, suffix = "dp")
+                note("Long-press a dock icon to change the app in it.")
+            }
+            "Icons" -> {
+                chips("Metal finish", "icon_finish", Finish.OPTIONS, icons = true)
+                chips("Button", "button_style", Buttons.STYLES)
+                chips("Shape", "button_shape", Buttons.SHAPES)
+                slider("Icon size inside button", "icon_scale", 35, 90, suffix = "%")
+            }
+            "Wallpaper" -> {
+                action("Choose wallpaper photo") { act.pickWallpaper() }
+                action("Use the default misty forest") { act.resetWallpaper() }
+                chips("Colour grade", "tone_style", WallpaperStore.TONE_STYLES)
+                slider("Grade strength", "tone", 0, 100, suffix = "%")
+                action("Apply to lock screen & system wallpaper") { act.applySystemWallpaper() }
+            }
+        }
+        scroll.scrollTo(0, 0)
+    }
+
+    private fun presets() {
+        note("Tap a preset to change several settings at once. You can fine-tune everything in the other tabs.")
+        for (p in Look.PRESETS) {
+            val box = LinearLayout(act).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(16), dp(12), dp(16), dp(12))
+                background = chipBg(false)
+                setOnClickListener {
+                    Look.applyPreset(prefs, p)
+                    onChange(true)
+                }
+            }
+            box.addView(TextView(act).apply {
+                text = p.name
+                textSize = 16f
+                setTextColor(GOLD)
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            })
+            box.addView(TextView(act).apply {
+                text = p.about
+                textSize = 13f
+                setTextColor(DIM)
+            })
+            body.addView(box, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(10) })
+        }
+    }
+
+    // ------------------------------------------------------------ widgets
+
+    private fun label(text: String) {
+        body.addView(TextView(act).apply {
+            this.text = text
+            textSize = 13f
+            setTextColor(DIM)
+            setPadding(0, dp(14), 0, dp(6))
+        })
+    }
+
+    private fun note(text: String) {
+        body.addView(TextView(act).apply {
+            this.text = text
+            textSize = 13f
+            setTextColor(DIM)
+            setPadding(0, dp(10), 0, dp(2))
+        })
+    }
+
+    private fun fontChips(title: String, key: String) {
+        chips(title, key, Fonts.ALL.map { it.id to it.name }, fonts = true)
+    }
+
+    private fun colourChips(title: String, key: String) {
+        chips(title, key, TextColors.OPTIONS)
+    }
+
+    private fun chips(
+        title: String,
+        key: String,
+        options: List<Pair<String, String>>,
+        fonts: Boolean = false,
+        icons: Boolean = false
+    ) {
+        label(title)
+        val row = LinearLayout(act).apply { orientation = LinearLayout.HORIZONTAL }
+        val views = ArrayList<Pair<String, TextView>>()
+        val current = Look.s(prefs, key)
+        for ((id, name) in options) {
+            val tv = chipView(name, if (fonts) Fonts.get(act, id, 400) else null)
+            if (fonts) tv.textSize = 17f
+            styleChip(tv, id == current)
+            tv.setOnClickListener {
+                prefs.edit().putString(key, id).apply()
+                views.forEach { (vid, v) -> styleChip(v, vid == id) }
+                onChange(icons)
+                // Weight slider depends on the font; refresh the tab so it updates.
+                if (fonts) showTabKeepingScroll()
+            }
+            row.addView(tv, LinearLayout.LayoutParams(WRAP, WRAP).apply { marginEnd = dp(8) })
+            views.add(id to tv)
+        }
+        val hs = HorizontalScrollView(act).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(row)
+        }
+        body.addView(hs)
+        // Bring the selected chip into view.
+        val sel = views.firstOrNull { it.first == current }?.second
+        if (sel != null) hs.post { hs.scrollTo(maxOf(0, sel.left - dp(40)), 0) }
+    }
+
+    private fun showTabKeepingScroll() {
+        val y = scroll.scrollY
+        showTab(currentTab)
+        scroll.post { scroll.scrollTo(0, y) }
+    }
+
+    private fun weightSlider(title: String, key: String, fontKey: String) {
+        val f = Fonts.option(Look.s(prefs, fontKey))
+        if (!f.hasWeights) {
+            label("$title: this font has one fixed weight")
+            return
+        }
+        slider(title, key, 100, 900, step = 100) { "${Fonts.weightName(it)} ($it)" }
+    }
+
+    private fun slider(
+        title: String,
+        key: String,
+        lo: Int,
+        hi: Int,
+        step: Int = 1,
+        suffix: String = "",
+        format: ((Int) -> String)? = null
+    ) {
+        val fmt: (Int) -> String = format ?: { "$it$suffix" }
+        val start = Look.i(prefs, key)
+        val head = LinearLayout(act).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(14), 0, 0)
+        }
+        head.addView(TextView(act).apply {
+            text = title
+            textSize = 13f
+            setTextColor(DIM)
+        }, LinearLayout.LayoutParams(0, WRAP, 1f))
+        val value = TextView(act).apply {
+            text = fmt(start)
+            textSize = 13f
+            setTextColor(GOLD)
+        }
+        head.addView(value)
+        body.addView(head)
+
+        val bar = SeekBar(act)
+        bar.max = (hi - lo) / step
+        bar.progress = ((start - lo) / step).coerceIn(0, bar.max)
+        bar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (!fromUser) return
+                val v = lo + progress * step
+                value.text = fmt(v)
+                prefs.edit().putInt(key, v).apply()
+                onChange(false)
+            }
+
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+        })
+        body.addView(bar, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(4) })
+    }
+
+    private fun toggle(title: String, key: String) {
+        val sw = Switch(act).apply {
+            text = title
+            textSize = 14f
+            setTextColor(CREAM)
+            isChecked = Look.b(prefs, key)
+            setPadding(0, dp(12), 0, dp(4))
+            setOnCheckedChangeListener { _, checked ->
+                prefs.edit().putBoolean(key, checked).apply()
+                onChange(false)
+            }
+        }
+        body.addView(sw, LinearLayout.LayoutParams(MATCH, WRAP))
+    }
+
+    private fun action(title: String, onClick: () -> Unit) {
+        val tv = TextView(act).apply {
+            text = title
+            textSize = 15f
+            setTextColor(GOLD)
+            gravity = Gravity.CENTER
+            setPadding(dp(16), dp(13), dp(16), dp(13))
+            background = chipBg(false)
+            setOnClickListener { onClick() }
+        }
+        body.addView(tv, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(12) })
+    }
+
+    private fun headerButton(text: String, onClick: () -> Unit): TextView = TextView(act).apply {
+        this.text = text
+        textSize = 15f
+        setTextColor(GOLD)
+        setPadding(dp(12), dp(8), dp(12), dp(8))
+        setOnClickListener { onClick() }
+    }
+
+    private fun chipView(text: String, tf: Typeface?): TextView = TextView(act).apply {
+        this.text = text
+        textSize = 14f
+        isSingleLine = true
+        if (tf != null) typeface = tf
+        setPadding(dp(14), dp(8), dp(14), dp(8))
+        setTextColor(CREAM)
+        background = chipBg(false)
+    }
+
+    private fun styleChip(tv: TextView, selected: Boolean) {
+        tv.background = chipBg(selected)
+        tv.setTextColor(if (selected) GOLD else CREAM)
+    }
+
+    private fun chipBg(selected: Boolean) = GradientDrawable().apply {
+        cornerRadius = dp(18).toFloat()
+        setColor(if (selected) 0xFF3A2F1C.toInt() else 0x14FFFFFF)
+        setStroke(dp(1), if (selected) GOLD else 0x33FFFFFF)
+    }
+
+    private fun dp(v: Int): Int = (v * act.resources.displayMetrics.density).roundToInt()
+}

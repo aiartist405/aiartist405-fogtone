@@ -14,7 +14,6 @@ import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Color
-import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
@@ -47,7 +46,6 @@ import android.widget.GridLayout
 import android.widget.GridView
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import java.text.SimpleDateFormat
@@ -62,7 +60,6 @@ class HomeActivity : Activity() {
     companion object {
         private const val REQ_PICK = 41
         private const val REQ_ROLE = 42
-        private const val KEY_TONE = "tone"
         private const val KEY_LABEL = "label"
         private const val KEY_ASKED_HOME = "asked_home"
     }
@@ -72,10 +69,13 @@ class HomeActivity : Activity() {
 
     private lateinit var root: FrameLayout
     private lateinit var wallpaperView: ImageView
+    private lateinit var scrim: View
     private lateinit var content: LinearLayout
+    private lateinit var clockBlock: LinearLayout
     private lateinit var dateText: TextView
     private lateinit var monthText: TextView
     private lateinit var timeText: TextView
+    private lateinit var drawerButton: View
     private lateinit var labelText: TextView
     private lateinit var dock: GridLayout
     private lateinit var drawer: LinearLayout
@@ -89,15 +89,23 @@ class HomeActivity : Activity() {
     private var dockSlots: Array<AppEntry?> = arrayOfNulls(AppRepo.DOCK_SIZE)
     private val drawerAdapter = AppGridAdapter()
     private var drawerOpen = false
+    private var panel: CustomisePanel? = null
     private var wallpaperBitmap: Bitmap? = null
     private var clockRegistered = false
-    private val iconPx by lazy { dp(40) }
+    private var insetTop = 0
+    private var insetBottom = 0
+    private var insetIme = 0
+    private val iconPx by lazy { dp(64) }
 
     private val clockReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             updateClock()
         }
     }
+
+    private fun str(k: String) = Look.s(prefs, k)
+    private fun int(k: String) = Look.i(prefs, k)
+    private fun bool(k: String) = Look.b(prefs, k)
 
     // ---------------------------------------------------------------- lifecycle
 
@@ -111,36 +119,35 @@ class HomeActivity : Activity() {
 
         root = findViewById(R.id.root)
         wallpaperView = findViewById(R.id.wallpaper)
+        scrim = findViewById(R.id.scrim)
         content = findViewById(R.id.content)
+        clockBlock = findViewById(R.id.clockBlock)
         dateText = findViewById(R.id.dateText)
         monthText = findViewById(R.id.monthText)
         timeText = findViewById(R.id.timeText)
+        drawerButton = findViewById(R.id.drawerButton)
         labelText = findViewById(R.id.labelText)
         dock = findViewById(R.id.dock)
         drawer = findViewById(R.id.drawer)
         search = findViewById(R.id.search)
         grid = findViewById(R.id.grid)
 
-        dateText.typeface = Typeface.create("sans-serif", Typeface.BOLD)
-        monthText.typeface = Typeface.create("cursive", Typeface.NORMAL)
-        timeText.typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
-
-        findViewById<View>(R.id.scrim).background =
-            GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, WallpaperStore.SCRIM_COLORS)
-
         labelText.text = prefs.getString(KEY_LABEL, getString(R.string.default_label))
 
-        val drawerButton = findViewById<View>(R.id.drawerButton)
+        // Metallic text needs its gradient re-sized whenever the text changes size.
+        for (tv in listOf(dateText, monthText, timeText)) {
+            tv.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ -> shadeText(v as TextView) }
+        }
+
         drawerButton.setOnClickListener { openDrawer() }
         drawerButton.setOnLongClickListener { showSettings(); true }
-        findViewById<View>(R.id.clockBlock).setOnClickListener {
-            safeStart(Intent(AlarmClock.ACTION_SHOW_ALARMS))
-        }
+        clockBlock.setOnClickListener { safeStart(Intent(AlarmClock.ACTION_SHOW_ALARMS)) }
+        clockBlock.setOnLongClickListener { openCustomise(); true }
 
         setupInsets()
         setupGestures()
         setupDrawer()
-        applyTone()
+        applyLook(icons = false)
         loadWallpaper()
     }
 
@@ -186,14 +193,172 @@ class HomeActivity : Activity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        // Pressing Home while already home closes the drawer.
+        // Pressing Home while already home closes whatever is open.
         if (drawerOpen) closeDrawer()
+        if (panel?.view?.visibility == View.VISIBLE) closeCustomise()
     }
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        // A home screen never closes itself; Back only closes the drawer.
-        if (drawerOpen) closeDrawer()
+        // A home screen never closes itself; Back only closes overlays.
+        when {
+            panel?.view?.visibility == View.VISIBLE -> closeCustomise()
+            drawerOpen -> closeDrawer()
+        }
+    }
+
+    // ---------------------------------------------------------------- look
+
+    /** Applies every customisable setting to the screen. */
+    private fun applyLook(icons: Boolean) {
+        // Date
+        dateText.typeface = Fonts.get(this, str("date_font"), int("date_weight"))
+        dateText.textSize = int("date_size").toFloat()
+        setTextColour(dateText, str("date_color"))
+
+        // Month
+        monthText.typeface = Fonts.get(this, str("month_font"), 400)
+        monthText.textSize = int("month_size").toFloat()
+        monthText.rotation = int("month_tilt").toFloat()
+        setTextColour(monthText, str("month_color"))
+        (monthText.layoutParams as LinearLayout.LayoutParams).apply {
+            marginStart = dp(int("month_dx"))
+            topMargin = dp(int("month_dy"))
+        }
+        monthText.requestLayout()
+
+        // Time
+        timeText.typeface = Fonts.get(this, str("time_font"), int("time_weight"))
+        timeText.textSize = int("time_size").toFloat()
+        setTextColour(timeText, str("time_color"))
+        (timeText.layoutParams as LinearLayout.LayoutParams).topMargin = dp(int("time_gap"))
+        timeText.requestLayout()
+
+        // Clock position
+        val g = when (str("clock_align")) {
+            "center" -> Gravity.CENTER_HORIZONTAL
+            "right" -> Gravity.END
+            else -> Gravity.START
+        }
+        (clockBlock.layoutParams as LinearLayout.LayoutParams).gravity = g
+        clockBlock.gravity = g
+        clockBlock.requestLayout()
+
+        // Wallpaper grade
+        val style = str("tone_style")
+        scrim.background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, WallpaperStore.scrim(style))
+        wallpaperView.colorFilter = WallpaperStore.toneFilter(style, int("tone") / 100f)
+        setLightStatusBar(WallpaperStore.lightTop(style) && !drawerOpen)
+
+        // Label + dock placement
+        layoutBottom()
+        updatePaddings()
+        updateClock()
+
+        if (icons) {
+            IconStyler.clear()
+            reloadApps()
+        } else {
+            buildDock()
+            drawerAdapter.notifyDataSetChanged()
+        }
+    }
+
+    private fun setTextColour(tv: TextView, id: String) {
+        tv.tag = id
+        val solid = TextColors.SOLID[id]
+        if (solid != null) {
+            tv.paint.shader = null
+            tv.setTextColor(solid)
+        } else {
+            tv.setTextColor(Color.WHITE)
+        }
+        shadeText(tv)
+    }
+
+    private fun shadeText(tv: TextView) {
+        val id = tv.tag as? String ?: return
+        if (Finish.isFinish(id) && tv.width > 0 && tv.height > 0) {
+            tv.paint.shader = Finish.shader(id, 0f, 0f, tv.width.toFloat(), tv.height.toFloat())
+        } else if (!Finish.isFinish(id)) {
+            tv.paint.shader = null
+        }
+        tv.invalidate()
+    }
+
+    private fun layoutBottom() {
+        val align = str("dock_align")
+        val showLabel = bool("label_show")
+        drawerButton.visibility = if (showLabel) View.VISIBLE else View.GONE
+
+        val dockLp = dock.layoutParams as FrameLayout.LayoutParams
+        val labelLp = drawerButton.layoutParams as FrameLayout.LayoutParams
+        when (align) {
+            "left" -> {
+                dockLp.gravity = Gravity.BOTTOM or Gravity.START
+                labelLp.gravity = Gravity.BOTTOM or Gravity.END
+                dockLp.bottomMargin = 0
+            }
+            "center" -> {
+                dockLp.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+                labelLp.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+                dockLp.bottomMargin = if (showLabel) dp(46) else 0
+            }
+            else -> {
+                dockLp.gravity = Gravity.BOTTOM or Gravity.END
+                labelLp.gravity = Gravity.BOTTOM or Gravity.START
+                dockLp.bottomMargin = 0
+            }
+        }
+        dock.requestLayout()
+        drawerButton.requestLayout()
+    }
+
+    private fun updatePaddings() {
+        val h = resources.displayMetrics.heightPixels
+        content.setPadding(
+            content.paddingLeft,
+            insetTop + (h * int("clock_top") / 100f).toInt(),
+            content.paddingRight,
+            insetBottom + dp(22) + dp(int("dock_raise"))
+        )
+        drawer.setPadding(dp(16), insetTop + dp(12), dp(16), maxOf(insetBottom, insetIme))
+        placePanel()
+    }
+
+    // ---------------------------------------------------------------- customise panel
+
+    fun openCustomise() {
+        closeDrawer(animate = false)
+        val p = panel ?: CustomisePanel(this, prefs) { icons -> applyLook(icons) }.also {
+            panel = it
+            root.addView(it.view)
+        }
+        placePanel()
+        p.view.visibility = View.VISIBLE
+        p.view.alpha = 0f
+        p.view.translationY = (if (p.atTop) -dp(80) else dp(80)).toFloat()
+        p.view.animate().alpha(1f).translationY(0f).setDuration(220)
+            .setInterpolator(DecelerateInterpolator()).start()
+    }
+
+    fun closeCustomise() {
+        val p = panel ?: return
+        hideKeyboard()
+        p.view.animate().alpha(0f).translationY((if (p.atTop) -dp(80) else dp(80)).toFloat())
+            .setDuration(180).withEndAction { p.view.visibility = View.GONE }.start()
+    }
+
+    fun placePanel() {
+        val p = panel ?: return
+        val h = (resources.displayMetrics.heightPixels * 0.5f).toInt()
+        val lp = FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, h,
+            if (p.atTop) Gravity.TOP else Gravity.BOTTOM
+        )
+        p.view.layoutParams = lp
+        p.view.setPadding(0, if (p.atTop) insetTop else 0, 0, if (p.atTop) 0 else insetBottom)
+        p.updateBackground()
     }
 
     // ---------------------------------------------------------------- window / insets
@@ -232,25 +397,18 @@ class HomeActivity : Activity() {
 
     @Suppress("DEPRECATION")
     private fun setupInsets() {
-        val baseL = content.paddingLeft
-        val baseR = content.paddingRight
         root.setOnApplyWindowInsetsListener { _, insets ->
-            val top: Int
-            val bottom: Int
-            val ime: Int
             if (Build.VERSION.SDK_INT >= 30) {
                 val bars = insets.getInsets(WindowInsets.Type.systemBars())
-                top = bars.top
-                bottom = bars.bottom
-                ime = insets.getInsets(WindowInsets.Type.ime()).bottom
+                insetTop = bars.top
+                insetBottom = bars.bottom
+                insetIme = insets.getInsets(WindowInsets.Type.ime()).bottom
             } else {
-                top = insets.systemWindowInsetTop
-                bottom = insets.systemWindowInsetBottom
-                ime = 0
+                insetTop = insets.systemWindowInsetTop
+                insetBottom = insets.systemWindowInsetBottom
+                insetIme = 0
             }
-            val h = resources.displayMetrics.heightPixels
-            content.setPadding(baseL, top + (h * 0.09f).toInt(), baseR, bottom + dp(22))
-            drawer.setPadding(dp(16), top + dp(12), dp(16), maxOf(bottom, ime))
+            updatePaddings()
             insets
         }
     }
@@ -260,9 +418,18 @@ class HomeActivity : Activity() {
     private fun updateClock() {
         val now = Calendar.getInstance().time
         val loc = Locale.getDefault()
-        dateText.text = SimpleDateFormat("dd", loc).format(now)
+        dateText.text = SimpleDateFormat(if (bool("date_zero")) "dd" else "d", loc).format(now)
         monthText.text = SimpleDateFormat("LLLL", loc).format(now).lowercase(loc)
-        val pattern = if (DateFormat.is24HourFormat(this)) "HH:mm" else "h:mm a"
+        val use24 = when (str("time_format")) {
+            "24" -> true
+            "12" -> false
+            else -> DateFormat.is24HourFormat(this)
+        }
+        val pattern = when {
+            use24 -> "HH:mm"
+            bool("time_ampm") -> "h:mm a"
+            else -> "h:mm"
+        }
         timeText.text = SimpleDateFormat(pattern, loc).format(now).lowercase(loc)
     }
 
@@ -279,11 +446,12 @@ class HomeActivity : Activity() {
         }
     }
 
-    private fun applyTone(percent: Int = prefs.getInt(KEY_TONE, 100)) {
-        wallpaperView.colorFilter = WallpaperStore.toneFilter(percent / 100f)
+    fun resetWallpaper() {
+        WallpaperStore.clear(this)
+        loadWallpaper()
     }
 
-    private fun pickWallpaper() {
+    fun pickWallpaper() {
         val fallback = Intent(Intent.ACTION_GET_CONTENT)
             .setType("image/*")
             .addCategory(Intent.CATEGORY_OPENABLE)
@@ -314,14 +482,15 @@ class HomeActivity : Activity() {
         }
     }
 
-    private fun applySystemWallpaper() {
+    fun applySystemWallpaper() {
         val src = wallpaperBitmap ?: return
         val (w, h) = screenSize()
-        val tone = prefs.getInt(KEY_TONE, 100) / 100f
+        val style = str("tone_style")
+        val tone = int("tone") / 100f
         toast("Setting wallpaper…")
         io.execute {
             val ok = try {
-                val out = WallpaperStore.renderStyled(src, w, h, tone)
+                val out = WallpaperStore.renderStyled(src, w, h, style, tone)
                 WallpaperManager.getInstance(this).setBitmap(
                     out, null, true, WallpaperManager.FLAG_SYSTEM or WallpaperManager.FLAG_LOCK
                 )
@@ -336,10 +505,11 @@ class HomeActivity : Activity() {
     // ---------------------------------------------------------------- apps & dock
 
     private fun reloadApps() {
+        val finish = str("icon_finish")
         io.execute {
             val list = repo.loadApps()
             val slots = repo.dock(list)
-            list.forEach { iconFor(it) } // pre-render gold icons off the main thread
+            list.forEach { IconStyler.styled(it.key, iconPx, finish) { repo.icon(it) } }
             ui.post {
                 apps = list
                 dockSlots = slots
@@ -349,25 +519,43 @@ class HomeActivity : Activity() {
         }
     }
 
-    private fun iconFor(e: AppEntry): Bitmap = IconStyler.styled(e.key, iconPx) { repo.icon(e) }
+    private fun iconFor(e: AppEntry): Bitmap = IconStyler.styled(e.key, iconPx, str("icon_finish")) { repo.icon(e) }
+
+    private fun styleButton(frame: View, icon: View, sizePx: Int) {
+        val style = str("button_style")
+        frame.background = Buttons.background(style, str("button_shape"), sizePx, maxOf(1, dp(1)))
+        frame.elevation = if (style == "black" || style == "smoke") dp(6).toFloat() else 0f
+        val iconSize = (sizePx * int("icon_scale") / 100f).toInt()
+        val lp = icon.layoutParams as FrameLayout.LayoutParams
+        lp.width = iconSize
+        lp.height = iconSize
+        lp.gravity = Gravity.CENTER
+        icon.layoutParams = lp
+    }
 
     private fun buildDock() {
         dock.removeAllViews()
-        val size = dp(46)
-        val margin = dp(5)
-        for (i in 0 until AppRepo.DOCK_SIZE) {
+        val (cols, rows, count) = when (str("dock_layout")) {
+            "2x4" -> Triple(2, 4, 8)
+            "4x1" -> Triple(4, 1, 4)
+            else -> Triple(4, 2, 8)
+        }
+        dock.rowCount = rows
+        dock.columnCount = cols
+        val size = dp(int("dock_size"))
+        val margin = dp(int("dock_gap"))
+        for (i in 0 until count) {
             val e = dockSlots[i]
             val btn = FrameLayout(this)
-            btn.setBackgroundResource(R.drawable.dock_button)
-            btn.elevation = dp(6).toFloat()
             val iv = ImageView(this)
+            btn.addView(iv, FrameLayout.LayoutParams(size / 2, size / 2, Gravity.CENTER))
+            styleButton(btn, iv, size)
             if (e != null) {
                 iv.setImageBitmap(iconFor(e))
             } else {
                 iv.setImageResource(R.drawable.ic_plus)
                 iv.alpha = 0.35f
             }
-            btn.addView(iv, FrameLayout.LayoutParams(dp(26), dp(26), Gravity.CENTER))
             btn.contentDescription = e?.label ?: "Empty dock slot"
             btn.setOnClickListener { v -> if (e != null) launch(e, v) else pickAppForSlot(i) }
             btn.setOnLongClickListener {
@@ -375,7 +563,7 @@ class HomeActivity : Activity() {
                 editSlot(i)
                 true
             }
-            val lp = GridLayout.LayoutParams(GridLayout.spec(i / 4), GridLayout.spec(i % 4))
+            val lp = GridLayout.LayoutParams(GridLayout.spec(i / cols), GridLayout.spec(i % cols))
             lp.width = size
             lp.height = size
             lp.setMargins(margin, margin, margin, margin)
@@ -437,10 +625,7 @@ class HomeActivity : Activity() {
     }
 
     private fun chooseSlotFor(e: AppEntry) {
-        val names = Array(AppRepo.DOCK_SIZE) { i ->
-            val row = if (i < 4) "Top" else "Bottom"
-            "$row row, ${i % 4 + 1}  ·  ${dockSlots[i]?.label ?: "empty"}"
-        }
+        val names = Array(AppRepo.DOCK_SIZE) { i -> "Slot ${i + 1}  ·  ${dockSlots[i]?.label ?: "empty"}" }
         dialog().setTitle("Put ${e.label} in…")
             .setItems(names) { _, which -> setSlot(which, e) }
             .show()
@@ -486,6 +671,7 @@ class HomeActivity : Activity() {
 
     private fun openDrawer() {
         if (drawerOpen) return
+        if (panel?.view?.visibility == View.VISIBLE) closeCustomise()
         drawerOpen = true
         filter("")
         grid.setSelection(0)
@@ -502,7 +688,7 @@ class HomeActivity : Activity() {
         if (!drawerOpen) return
         drawerOpen = false
         hideKeyboard()
-        setLightStatusBar(true)
+        setLightStatusBar(WallpaperStore.lightTop(str("tone_style")))
         drawer.animate().cancel()
         if (!animate) {
             drawer.visibility = View.GONE
@@ -518,7 +704,7 @@ class HomeActivity : Activity() {
 
     private fun hideKeyboard() {
         val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-        imm?.hideSoftInputFromWindow(search.windowToken, 0)
+        imm?.hideSoftInputFromWindow(root.windowToken, 0)
         search.clearFocus()
     }
 
@@ -565,70 +751,23 @@ class HomeActivity : Activity() {
 
     private fun showSettings() {
         val items = arrayOf(
+            "Customise look (fonts, sizes, dock, icons)…",
             "Choose wallpaper photo",
-            "Colour tone strength",
-            "Use the default misty forest",
-            "Apply look to lock screen & system wallpaper",
-            "Edit bottom-left label",
-            "Reset dock to defaults",
+            "Reset dock apps to defaults",
             "Set Fogtone as default home app"
         )
         dialog().setTitle("Fogtone")
             .setItems(items) { _, which ->
                 when (which) {
-                    0 -> pickWallpaper()
-                    1 -> toneDialog()
-                    2 -> { WallpaperStore.clear(this); loadWallpaper() }
-                    3 -> applySystemWallpaper()
-                    4 -> editLabel()
-                    5 -> { repo.resetDock(); reloadApps() }
-                    6 -> openHomeSettings()
+                    0 -> openCustomise()
+                    1 -> pickWallpaper()
+                    2 -> { repo.resetDock(); reloadApps() }
+                    3 -> openHomeSettings()
                 }
             }.show()
     }
 
-    private fun toneDialog() {
-        val start = prefs.getInt(KEY_TONE, 100)
-        val value = TextView(this).apply {
-            setTextColor(IconStyler.GLYPH)
-            text = "$start%"
-            setPadding(0, 0, 0, dp(8))
-        }
-        val bar = SeekBar(this).apply {
-            max = 100
-            progress = start
-        }
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(24), dp(16), dp(24), 0)
-            addView(TextView(this@HomeActivity).apply {
-                setTextColor(0xCCF3E6CF.toInt())
-                text = "0% = your photo's own colours, 100% = full misty sepia"
-                setPadding(0, 0, 0, dp(12))
-            })
-            addView(value)
-            addView(bar)
-        }
-        bar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
-                value.text = "$progress%"
-                applyTone(progress)
-            }
-
-            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
-            override fun onStopTrackingTouch(seekBar: SeekBar?) {}
-        })
-        dialog().setTitle("Colour tone strength")
-            .setView(box)
-            .setPositiveButton(android.R.string.ok) { _, _ ->
-                prefs.edit().putInt(KEY_TONE, bar.progress).apply()
-            }
-            .setNegativeButton(android.R.string.cancel) { _, _ -> applyTone() }
-            .setOnCancelListener { applyTone() }
-            .show()
-    }
-
-    private fun editLabel() {
+    fun editLabel() {
         val input = EditText(this).apply {
             setText(labelText.text)
             setSingleLine()
@@ -639,7 +778,7 @@ class HomeActivity : Activity() {
             setPadding(dp(24), dp(8), dp(24), 0)
             addView(input)
         }
-        dialog().setTitle("Bottom-left label")
+        dialog().setTitle("Bottom label")
             .setView(box)
             .setPositiveButton(android.R.string.ok) { _, _ ->
                 val t = input.text.toString().trim()
@@ -662,8 +801,8 @@ class HomeActivity : Activity() {
         dialog().setTitle("Make this your home screen?")
             .setMessage(
                 "Fogtone works as your phone's home screen.\n\n" +
-                        "• Swipe up (or tap the bottom-left label) for all apps\n" +
-                        "• Long-press empty space for settings & wallpaper\n" +
+                        "• Swipe up (or tap the bottom label) for all apps\n" +
+                        "• Long-press the clock, or empty space, to customise\n" +
                         "• Long-press a dock icon to change it"
             )
             .setPositiveButton("Set as home") { _, _ -> openHomeSettings() }
@@ -721,7 +860,9 @@ class HomeActivity : Activity() {
         override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
             val v = convertView ?: layoutInflater.inflate(R.layout.item_app, parent, false)
             val e = items[position]
-            v.findViewById<ImageView>(R.id.icon).setImageBitmap(iconFor(e))
+            val icon = v.findViewById<ImageView>(R.id.icon)
+            styleButton(v.findViewById(R.id.iconFrame), icon, dp(54))
+            icon.setImageBitmap(iconFor(e))
             v.findViewById<TextView>(R.id.label).text = e.label
             return v
         }
@@ -734,7 +875,9 @@ class HomeActivity : Activity() {
         override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
             val v = convertView ?: layoutInflater.inflate(R.layout.item_app_row, parent, false)
             val e = list[position]
-            v.findViewById<ImageView>(R.id.icon).setImageBitmap(iconFor(e))
+            val icon = v.findViewById<ImageView>(R.id.icon)
+            styleButton(v.findViewById(R.id.iconFrame), icon, dp(38))
+            icon.setImageBitmap(iconFor(e))
             v.findViewById<TextView>(R.id.label).text = e.label
             return v
         }

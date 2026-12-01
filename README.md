@@ -26,6 +26,22 @@ Needs Android 8.0 or newer. Android 13+ gives the cleanest gold icons, because i
 1. Copy the `.apk` to your phone and tap it. Allow "Install unknown apps" for your file manager or browser when asked.
 2. Open **Fogtone** and tap **Set as home** (or go to *Settings → Apps → Default apps → Home app → Fogtone*).
 
+## Customising
+Long-press the clock (or long-press empty space → **Customise look**). A panel opens over the bottom half of the screen and every change shows live. Tap **⇅** to move the panel to the top so you can see the dock.
+
+| Tab | What you can change |
+|---|---|
+| Presets | Misty sepia, Black & gold, Rose noir, Silver mist, Champagne |
+| Date | Font (19 to choose from), boldness, size, colour (incl. metallic gold / rose / silver), leading zero |
+| Month | Font, size, colour, tilt, position |
+| Time | Font, boldness, size, colour, 12/24-hour, am/pm, gap below the date |
+| Layout | Clock left/centre/right and height, show/hide and edit the bottom label |
+| Dock | Left/centre/right, 4×2 / 2×4 / 4×1, raise it up the screen, button size, spacing |
+| Icons | Metal finish (gold, rose gold, champagne, bronze, silver), button style, shape, icon size |
+| Wallpaper | Photo, colour grade (sepia fog / black & gold / mono mist), strength, apply to lock screen |
+
+**Reset** in the panel puts the look back to the defaults (your dock apps and photo are kept).
+
 ## Using it
 | Do this | What happens |
 |---|---|
@@ -41,6 +57,6 @@ Needs Android 8.0 or newer. Android 13+ gives the cleanest gold icons, because i
 **Apply look to lock screen & system wallpaper** (in settings) also sets the toned photo as your phone's normal and lock-screen wallpaper, so app transitions and the lock screen match. The lock screen shows the photo only, not the date design.
 
 ## Notes
-- The month uses Android's built-in handwriting font (`cursive`). To use your own script font, put a `.ttf` in `app/src/main/res/font/` and load it on `monthText` in `HomeActivity.kt`.
+- Bundled fonts are from Google Fonts under the SIL Open Font License (see `app/src/main/assets/fonts/licenses`). To add another, drop the `.ttf` in `assets/fonts/` and add a line to `Fonts.ALL` in `Look.kt`.
 - Older apps without a themed or adaptive icon are recoloured as a whole, so they show as a gold-toned tile instead of a clean glyph.
 - Your Fogtone settings are saved on the phone. Uninstalling Fogtone switches you back to your previous home screen.

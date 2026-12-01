@@ -7,6 +7,7 @@
     android:paddingHorizontal="20dp">
 
     <FrameLayout
+        android:id="@+id/iconFrame"
         android:layout_width="38dp"
         android:layout_height="38dp"
         android:background="@drawable/dock_button">

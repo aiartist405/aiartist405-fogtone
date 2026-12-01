@@ -25,8 +25,17 @@ import java.util.Random
  */
 object WallpaperStore {
 
-    /** Light fog at the top (so the dark date reads), clear middle, dark forest-floor bottom. */
-    val SCRIM_COLORS = intArrayOf(0xA6D9C69C.toInt(), 0x14000000, 0xCC0A0907.toInt())
+    val TONE_STYLES = listOf("fog" to "Sepia fog", "noir" to "Black & gold", "mono" to "Mono mist")
+
+    /** Gradient over the photo: (top, middle, bottom). */
+    fun scrim(style: String): IntArray = when (style) {
+        "noir" -> intArrayOf(0x8C000000.toInt(), 0x26000000, 0xD9000000.toInt())
+        "mono" -> intArrayOf(0xA6D6D3CE.toInt(), 0x14000000, 0xCC080808.toInt())
+        else -> intArrayOf(0xA6D9C69C.toInt(), 0x14000000, 0xCC0A0907.toInt())
+    }
+
+    /** Dark text/icons in the status bar only when the top of the screen is light. */
+    fun lightTop(style: String) = style != "noir"
 
     private fun file(ctx: Context) = File(ctx.filesDir, "wallpaper.jpg")
 
@@ -87,14 +96,20 @@ object WallpaperStore {
     }
 
     /**
-     * Sepia/fog colour grade. strength 0 = original photo, 1 = full style.
-     * White becomes warm parchment, black becomes deep brown-black, contrast is softened.
+     * Colour grade. strength 0 = original photo, 1 = full style.
+     * fog: warm parchment highlights, soft contrast. noir: deep black with gold highlights.
+     * mono: soft black-and-white mist.
      */
-    fun toneFilter(strength: Float): ColorMatrixColorFilter {
+    fun toneFilter(style: String, strength: Float): ColorMatrixColorFilter {
         val s = strength.coerceIn(0f, 1f)
-        val tint = floatArrayOf(1.0f, 0.86f, 0.64f)
-        val k = 0.86f
-        val lift = 26f
+        val tint: FloatArray
+        val k: Float
+        val lift: Float
+        when (style) {
+            "noir" -> { tint = floatArrayOf(1.0f, 0.80f, 0.48f); k = 0.80f; lift = 2f }
+            "mono" -> { tint = floatArrayOf(1.0f, 0.99f, 0.97f); k = 0.86f; lift = 22f }
+            else -> { tint = floatArrayOf(1.0f, 0.86f, 0.64f); k = 0.86f; lift = 26f }
+        }
         val sep = FloatArray(20)
         for (r in 0..2) {
             sep[r * 5] = 0.299f * k * tint[r]
@@ -114,7 +129,7 @@ object WallpaperStore {
     }
 
     /** Full-screen styled image (tone + fog gradient) for the system / lock-screen wallpaper. */
-    fun renderStyled(src: Bitmap, w: Int, h: Int, tone: Float): Bitmap {
+    fun renderStyled(src: Bitmap, w: Int, h: Int, style: String, tone: Float): Bitmap {
         val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(out)
         val scale = maxOf(w / src.width.toFloat(), h / src.height.toFloat())
@@ -122,10 +137,10 @@ object WallpaperStore {
         val dh = src.height * scale
         val left = (w - dw) / 2f
         val top = (h - dh) / 2f
-        val p = Paint(Paint.FILTER_BITMAP_FLAG).apply { colorFilter = toneFilter(tone) }
+        val p = Paint(Paint.FILTER_BITMAP_FLAG).apply { colorFilter = toneFilter(style, tone) }
         c.drawBitmap(src, null, RectF(left, top, left + dw, top + dh), p)
         val g = Paint().apply {
-            shader = LinearGradient(0f, 0f, 0f, h.toFloat(), SCRIM_COLORS, null, Shader.TileMode.CLAMP)
+            shader = LinearGradient(0f, 0f, 0f, h.toFloat(), scrim(style), null, Shader.TileMode.CLAMP)
         }
         c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), g)
         return out

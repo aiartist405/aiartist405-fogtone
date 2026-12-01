@@ -89,18 +89,18 @@
             android:layout_height="0dp"
             android:layout_weight="1" />
 
-        <!-- Bottom row: label on the left, 4x2 dock on the right -->
-        <LinearLayout
+        <!-- Bottom area: label and dock are placed in code (left / centre / right) -->
+        <FrameLayout
+            android:id="@+id/bottomArea"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:clipChildren="false"
-            android:gravity="bottom"
-            android:orientation="horizontal">
+            android:clipChildren="false">
 
             <LinearLayout
                 android:id="@+id/drawerButton"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:layout_gravity="bottom|start"
                 android:layout_marginBottom="6dp"
                 android:contentDescription="Open all apps"
                 android:gravity="center_vertical"
@@ -125,19 +125,15 @@
                     android:textStyle="bold" />
             </LinearLayout>
 
-            <View
-                android:layout_width="0dp"
-                android:layout_height="1dp"
-                android:layout_weight="1" />
-
             <GridLayout
                 android:id="@+id/dock"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:layout_gravity="bottom|end"
                 android:clipChildren="false"
                 android:columnCount="4"
                 android:rowCount="2" />
-        </LinearLayout>
+        </FrameLayout>
     </LinearLayout>
 
     <!-- App drawer -->
