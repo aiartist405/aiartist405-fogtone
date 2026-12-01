@@ -71,6 +71,7 @@ object Vpn {
         p.maskFilter = BlurMaskFilter(size * 0.03f, BlurMaskFilter.Blur.NORMAL)
         c.drawCircle(cx, cx + size * 0.02f, r * 1.02f, p)
         p.maskFilter = null
+        p.color = Color.BLACK // back to fully opaque, so the metal isn't see-through
 
         // Outer bevel ring: brushed metal (sweep) with light from the top-left.
         p.shader = SweepGradient(cx, cx, intArrayOf(dim(pal[2]), dim(pal[1]), dim(pal[0]), dim(pal[1]), dim(pal[2]), dim(pal[1]), dim(pal[0]), dim(pal[1]), dim(pal[2])), null)

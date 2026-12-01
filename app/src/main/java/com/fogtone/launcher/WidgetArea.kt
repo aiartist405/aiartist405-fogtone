@@ -419,7 +419,9 @@ class WidgetArea(
                 fun place() {
                     val lw = layer.width; val lh = layer.height
                     if (lw == 0 || lh == 0) { layer.post { place() }; return }
-                    val cw = (((lw - dp(28) + stack.gap) * item.w / 1000f) - stack.gap).roundToInt().coerceAtLeast(dp(40))
+                    // The gold button is only as wide as the button itself, so it can go anywhere.
+                    val cw = if (item.tint == "power") (dp(item.h) * 0.88f).roundToInt()
+                    else (((lw - dp(28) + stack.gap) * item.w / 1000f) - stack.gap).roundToInt().coerceAtLeast(dp(40))
                     (frame.layoutParams as FrameLayout.LayoutParams).width = cw
                     frame.layoutParams = frame.layoutParams
                     frame.translationX = (lw * item.fx / 1000f).coerceIn(0f, (lw - cw).toFloat().coerceAtLeast(0f))
@@ -458,7 +460,13 @@ class WidgetArea(
         val fl = IntArray(2); val ll = IntArray(2)
         f.getLocationInWindow(fl); layer.getLocationInWindow(ll)
         // getLocationInWindow includes the drag translation and the lift scale; undo the scale's offset.
-        val x = fl[0] - ll[0] + f.width * (f.scaleX - 1f) / 2f
+        var x = fl[0] - ll[0] + f.width * (f.scaleX - 1f) / 2f
+        val dropped = saved().firstOrNull { it.id == f.widgetId }
+        if (dropped?.tint == "power") {
+            // The button is drawn in the middle of the widget; place the narrow button where it was seen.
+            val bw = dp(dropped.h) * 0.88f
+            x += (f.width - bw) / 2f
+        }
         val y = fl[1] - ll[1] + f.height * (f.scaleY - 1f) / 2f
         val list = saved()
         val item = list.firstOrNull { it.id == f.widgetId } ?: return
