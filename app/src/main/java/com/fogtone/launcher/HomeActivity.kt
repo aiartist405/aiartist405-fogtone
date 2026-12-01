@@ -689,7 +689,7 @@ class HomeActivity : Activity() {
             val list = repo.loadApps()
             val slots = repo.dock(list)
             val slots2 = repo.dock2(list)
-            list.forEach { IconStyler.styled(it.key, iconPx, finish) { repo.icon(it) } }
+            list.forEach { iconFor(it) }
             ui.post {
                 apps = list
                 dockSlots = slots
@@ -703,10 +703,79 @@ class HomeActivity : Activity() {
         }
     }
 
-    fun iconFor(e: AppEntry): Bitmap = IconStyler.styled(e.key, iconPx, str("icon_finish")) { repo.icon(e) }
+    fun iconFor(e: AppEntry): Bitmap = iconFor(e, iconPx)
 
-    /** A sharper copy for big dock buttons. */
-    fun iconFor(e: AppEntry, px: Int): Bitmap = IconStyler.styled(e.key, px, str("icon_finish")) { repo.icon(e) }
+    /** px: render size (bigger for big dock buttons). Uses the app's chosen icon style. */
+    fun iconFor(e: AppEntry, px: Int): Bitmap {
+        val choice = prefs.getString("icon_mode_" + e.key, "auto") ?: "auto"
+        val sym = SYMBOLS.firstOrNull { "sym:" + it.first == choice }
+        return if (sym != null) {
+            IconStyler.styled(e.key, px, str("icon_finish"), "symbol:" + sym.first) { getDrawable(sym.third)!! }
+        } else {
+            IconStyler.styled(e.key, px, str("icon_finish"), choice) { repo.icon(e) }
+        }
+    }
+
+    /** Fogtone's own gold symbols, for apps whose icon doesn't suit the theme. */
+    private val SYMBOLS = listOf(
+        Triple("camera", "Camera", R.drawable.sym_camera), Triple("photo", "Photos", R.drawable.sym_photo),
+        Triple("bag", "Shopping bag", R.drawable.sym_bag), Triple("cart", "Shopping cart", R.drawable.sym_cart),
+        Triple("play", "Play", R.drawable.sym_play), Triple("video", "Video", R.drawable.sym_video),
+        Triple("music", "Music", R.drawable.sym_music), Triple("mail", "Mail", R.drawable.sym_mail),
+        Triple("chat", "Chat", R.drawable.sym_chat), Triple("pin", "Map pin", R.drawable.sym_pin),
+        Triple("wallet", "Wallet", R.drawable.sym_wallet), Triple("globe", "Globe", R.drawable.sym_globe),
+        Triple("star", "Star", R.drawable.sym_star), Triple("heart", "Heart", R.drawable.sym_heart),
+        Triple("book", "Book", R.drawable.sym_book), Triple("game", "Game", R.drawable.sym_game)
+    )
+
+    /** Long-press menu → Change icon. */
+    fun iconStyleDialog(e: AppEntry) {
+        val names = arrayOf("Automatic", "Cut out the background", "Original shape", "Use a gold symbol…")
+        dialog().setTitle("Icon for ${e.label}")
+            .setItems(names) { _, which ->
+                when (which) {
+                    0 -> setIconChoice(e, "auto")
+                    1 -> setIconChoice(e, "cutout")
+                    2 -> setIconChoice(e, "original")
+                    3 -> symbolPicker(e)
+                }
+            }.show()
+    }
+
+    private fun symbolPicker(e: AppEntry) {
+        val finish = str("icon_finish")
+        val adapter = object : BaseAdapter() {
+            override fun getCount() = SYMBOLS.size
+            override fun getItem(p: Int) = SYMBOLS[p]
+            override fun getItemId(p: Int) = p.toLong()
+            override fun getView(p: Int, convert: View?, parent: ViewGroup?): View {
+                val (id, name, res) = SYMBOLS[p]
+                return LinearLayout(this@HomeActivity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(20), dp(10), dp(20), dp(10))
+                    addView(ImageView(this@HomeActivity).apply {
+                        setImageBitmap(IconStyler.styled("symbol-preview-$id", dp(36), finish, "symbol:$id") { getDrawable(res)!! })
+                    }, LinearLayout.LayoutParams(dp(36), dp(36)))
+                    addView(TextView(this@HomeActivity).apply {
+                        text = name
+                        textSize = 16f
+                        setPadding(dp(16), 0, 0, 0)
+                    })
+                }
+            }
+        }
+        dialog().setTitle("Gold symbol for ${e.label}")
+            .setAdapter(adapter) { _, which -> setIconChoice(e, "sym:" + SYMBOLS[which].first) }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun setIconChoice(e: AppEntry, choice: String) {
+        prefs.edit().putString("icon_mode_" + e.key, choice).apply()
+        IconStyler.clear()
+        reloadApps()
+    }
 
     fun styleButton(frame: View, icon: View, sizePx: Int) {
         val style = str("button_style")
@@ -802,11 +871,12 @@ class HomeActivity : Activity() {
     private fun editSlot2(i: Int) {
         val e = dock2Slots[i] ?: return pickAppForSlot2(i)
         dialog().setTitle(e.label)
-            .setItems(arrayOf("Replace with another app", "Remove from second dock", "App info")) { _, which ->
+            .setItems(arrayOf("Replace with another app", "Remove from second dock", "Change icon", "App info")) { _, which ->
                 when (which) {
                     0 -> pickAppForSlot2(i)
                     1 -> setSlot2(i, null)
-                    2 -> appInfo(e)
+                    2 -> iconStyleDialog(e)
+                    3 -> appInfo(e)
                 }
             }.show()
     }
@@ -853,11 +923,12 @@ class HomeActivity : Activity() {
     private fun editSlot(i: Int) {
         val e = dockSlots[i] ?: return pickAppForSlot(i)
         dialog().setTitle(e.label)
-            .setItems(arrayOf("Replace with another app", "Remove from dock", "App info")) { _, which ->
+            .setItems(arrayOf("Replace with another app", "Remove from dock", "Change icon", "App info")) { _, which ->
                 when (which) {
                     0 -> pickAppForSlot(i)
                     1 -> setSlot(i, null)
-                    2 -> appInfo(e)
+                    2 -> iconStyleDialog(e)
+                    3 -> appInfo(e)
                 }
             }.show()
     }
@@ -874,10 +945,11 @@ class HomeActivity : Activity() {
     private fun appOptions(e: AppEntry) {
         if (e.isShortcut) {
             dialog().setTitle(e.label)
-                .setItems(arrayOf("Add to dock", "Remove")) { _, which ->
+                .setItems(arrayOf("Add to dock", "Change icon", "Remove")) { _, which ->
                     when (which) {
                         0 -> chooseSlotFor(e)
-                        1 -> io.execute {
+                        1 -> iconStyleDialog(e)
+                        2 -> io.execute {
                             repo.removeShortcut(e)
                             ui.post { reloadApps() }
                         }
@@ -886,11 +958,12 @@ class HomeActivity : Activity() {
             return
         }
         dialog().setTitle(e.label)
-            .setItems(arrayOf("Add to dock", "App info", "Uninstall")) { _, which ->
+            .setItems(arrayOf("Add to dock", "Change icon", "App info", "Uninstall")) { _, which ->
                 when (which) {
                     0 -> chooseSlotFor(e)
-                    1 -> appInfo(e)
-                    2 -> safeStart(Intent(Intent.ACTION_DELETE, Uri.fromParts("package", e.component.packageName, null)))
+                    1 -> iconStyleDialog(e)
+                    2 -> appInfo(e)
+                    3 -> safeStart(Intent(Intent.ACTION_DELETE, Uri.fromParts("package", e.component.packageName, null)))
                 }
             }.show()
     }

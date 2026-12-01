@@ -10,6 +10,7 @@ import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.os.Build
+import android.widget.TextView
 import kotlin.math.abs
 
 /** A font the user can pick. System fonts and variable fonts support any weight. */
@@ -280,4 +281,37 @@ object Look {
         }
         ed.apply()
     }
+}
+
+
+/** Solid colours, or a metal finish (gold, rose…) re-shaded whenever the text changes size. */
+fun paintText(tv: TextView, id: String) {
+    val solid = TextColors.SOLID[id]
+    if (solid != null) {
+        tv.paint.shader = null
+        tv.setTextColor(solid)
+        tv.setTag(R.id.tag_finish, null)
+        return
+    }
+    tv.setTextColor(0xFFFFFFFF.toInt())
+    val first = tv.getTag(R.id.tag_finish_listener) == null
+    tv.setTag(R.id.tag_finish, id)
+    val shade = {
+        val f = tv.getTag(R.id.tag_finish) as? String
+        if (f != null && tv.width > 0 && tv.height > 0) {
+            tv.paint.shader = Finish.shader(f, 0f, 0f, tv.width.toFloat(), tv.height.toFloat())
+            tv.invalidate()
+        }
+    }
+    if (first) {
+        tv.setTag(R.id.tag_finish_listener, true)
+        tv.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> shade() }
+    }
+    shade()
+}
+
+/** The page title font ("my apps", "today's news"): its own choice, or the month font. */
+fun pageTitleFont(ctx: Context, prefs: SharedPreferences, monthFont: Typeface): Typeface {
+    val tf = Look.s(prefs, "apps_title_font")
+    return if (tf == "month") monthFont else Fonts.get(ctx, tf, 400)
 }

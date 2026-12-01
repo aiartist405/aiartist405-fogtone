@@ -141,8 +141,7 @@ class SectionsPage(
 
     /** Re-draws only when something that affects the icons has changed (keeps sliders smooth). */
     fun applyLook(titleFont: Typeface, signature: String) {
-        val tf = Look.s(prefs, "apps_title_font")
-        title.typeface = if (tf == "month") titleFont else Fonts.get(act, tf, 400)
+        title.typeface = pageTitleFont(act, prefs, titleFont)
         title.textSize = Look.i(prefs, "apps_title_size").toFloat()
         paint(title, Look.s(prefs, "apps_title_color"))
         for (b in headerButtons) {
@@ -370,6 +369,7 @@ class SectionsPage(
         val others = sections.filterIndexed { i, _ -> i != index }
         val items = mutableListOf("Remove from ${s.name}")
         if (others.isNotEmpty()) items.add("Move to another section")
+        items.add("Change icon")
         items.add("App info")
         act.dialog().setTitle(e.label)
             .setItems(items.toTypedArray()) { _, which ->
@@ -385,6 +385,7 @@ class SectionsPage(
                             }.show()
                     }
                     "App info" -> act.appInfo(e)
+                    "Change icon" -> act.iconStyleDialog(e)
                     else -> {
                         s.apps.remove(e.key)
                         save()
@@ -463,28 +464,7 @@ class SectionsPage(
 
     private fun headFont(): Typeface = Fonts.get(act, Look.s(prefs, "apps_head_font"), Look.i(prefs, "apps_head_weight"))
 
-    /** Solid colours, or a metal finish (gold, rose…) that is re-shaded whenever the text changes size. */
-    private fun paint(tv: TextView, id: String) {
-        val solid = TextColors.SOLID[id]
-        if (solid != null) {
-            tv.paint.shader = null
-            tv.setTextColor(solid)
-            tv.tag = null
-            return
-        }
-        tv.setTextColor(0xFFFFFFFF.toInt())
-        val first = tv.tag == null
-        tv.tag = id
-        val shade = {
-            val f = tv.tag as? String
-            if (f != null && tv.width > 0 && tv.height > 0) {
-                tv.paint.shader = Finish.shader(f, 0f, 0f, tv.width.toFloat(), tv.height.toFloat())
-                tv.invalidate()
-            }
-        }
-        if (first) tv.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> shade() }
-        shade()
-    }
+    private fun paint(tv: TextView, id: String) = paintText(tv, id)
 
     private fun headerButton(text: String, onClick: () -> Unit): TextView = TextView(act).apply {
         this.text = text

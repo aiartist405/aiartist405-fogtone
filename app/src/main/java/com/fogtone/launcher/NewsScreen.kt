@@ -140,7 +140,9 @@ class NewsPage(
     private var bigShown: Boolean? = null
 
     fun applyLook(titleFont: Typeface) {
-        title.typeface = titleFont
+        title.typeface = pageTitleFont(act, prefs, titleFont)
+        title.textSize = Look.i(prefs, "apps_title_size").toFloat()
+        paintText(title, Look.s(prefs, "apps_title_color"))
         updateGreeting()
         val big = Look.b(prefs, "news_big")
         if (bigShown != null && bigShown != big) render()

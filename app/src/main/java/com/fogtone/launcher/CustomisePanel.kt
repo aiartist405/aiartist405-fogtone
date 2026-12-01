@@ -184,9 +184,9 @@ class CustomisePanel(
                 note("Tap a + slot to add an app. Long-press an icon to change or remove it. Each dock moves on its own: moving this one never moves the main dock. When it sits below, the main dock starts just above it.")
             }
             "My apps" -> {
-                chips("Title font (\"my apps\")", "apps_title_font", listOf("month" to "Same as month") + Fonts.ALL.map { it.id to it.name }, fonts = true)
-                slider("Title size", "apps_title_size", 20, 72, suffix = "sp")
-                colourChips("Title colour", "apps_title_color")
+                chips("Page title font (my apps & today's news)", "apps_title_font", listOf("month" to "Same as month") + Fonts.ALL.map { it.id to it.name }, fonts = true)
+                slider("Page title size", "apps_title_size", 20, 72, suffix = "sp")
+                colourChips("Page title colour", "apps_title_color")
                 fontChips("Section heading font", "apps_head_font")
                 weightSlider("Heading boldness", "apps_head_weight", "apps_head_font")
                 slider("Heading size", "apps_head_size", 12, 36, suffix = "sp")
