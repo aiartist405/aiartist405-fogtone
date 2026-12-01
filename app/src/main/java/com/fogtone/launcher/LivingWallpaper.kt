@@ -212,12 +212,12 @@ class LivingWallpaper(
             val upper = y < h * 0.6f
             // Blue sky: cool, fairly bright, in the upper part of the picture.
             if (upper && b > r + 18 && b >= g - 4 && v > 0.45f && hue in 185f..240f) { sky[i] = 1f; queue.add(i) }
-            // White/grey cloud: pale and cool-ish. Only kept if it touches blue sky (below).
-            else if (upper && s < 0.2f && v > 0.62f && b >= r - 6) cloudCandidate[i] = true
+            // White/grey cloud: pale and slightly cool (warm-white hair and skin don't qualify). Only kept if it touches blue sky (below).
+            else if (upper && s < 0.2f && v > 0.62f && b >= r + 3) cloudCandidate[i] = true
             // Leaves and bushes.
             if (hue in 65f..170f && s > 0.18f && v > 0.1f && g >= r) leaf[i] = min(1f, (s - 0.18f) * 4f + 0.4f)
             // Gold: warm yellow, rich and bright (skin tones sit lower on the hue wheel and are left alone).
-            if (hue in 36f..58f && s > 0.32f && v > 0.45f) gld[i] = min(1f, (v - 0.45f) * 2.2f + 0.3f)
+            if (hue in 34f..60f && s > 0.2f && v > 0.42f) gld[i] = min(1f, (v - 0.42f) * 2.2f + 0.3f)
         }
         // Clouds: grow from the blue sky into touching pale areas.
         while (queue.isNotEmpty()) {
