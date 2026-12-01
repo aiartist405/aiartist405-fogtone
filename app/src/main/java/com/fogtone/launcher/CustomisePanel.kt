@@ -187,6 +187,7 @@ class CustomisePanel(
                 val ws = act.widgetScreensRef()
                 chips("Swiping up on home opens", "swipe_up", listOf("widgets" to "Widget screens", "apps" to "All apps"))
                 chips("Frame for all widgets", "widget_frame", GoldFrames.STYLES)
+                slider("Frame thickness", "frame_thick", 4, 18, suffix = "dp")
                 note("Give one widget its own frame: press and hold it, then Frame.")
                 for ((id, name) in ws.list().reversed()) {
                     label(name)

@@ -282,16 +282,22 @@ class WidgetArea(
                 continue
             }
             hv.setAppWidget(id, info)
+            // Android adds default padding around widgets; remove it so frames sit tight on the widget.
+            hv.setPadding(0, 0, 0, 0)
             val frame = Frame(act, id, hv)
             // The widget sits in a rounded window, inset to leave room for its gold frame (if any).
             val style = frameStyle(item)
-            val ins = GoldFrames.insets(style)
-            val radius = dp(GoldFrames.innerRadius(style).toInt()).toFloat()
+            val thick = Look.i(prefs, "frame_thick").toFloat()
+            val ins = GoldFrames.insets(style, thick).map { (it * act.resources.displayMetrics.density).roundToInt() }
+            val density = act.resources.displayMetrics.density
             val window = FrameLayout(act).apply {
                 clipToOutline = true
                 outlineProvider = object : ViewOutlineProvider() {
-                    override fun getOutline(view: View, outline: Outline) =
-                        outline.setRoundRect(0, 0, view.width, view.height, radius)
+                    override fun getOutline(view: View, outline: Outline) {
+                        val fw = (view.parent as? View)?.width ?: view.width
+                        val fh = (view.parent as? View)?.height ?: view.height
+                        outline.setRoundRect(0, 0, view.width, view.height, GoldFrames.windowRadius(style, fw.toFloat(), fh.toFloat(), density, thick))
+                    }
                 }
             }
             window.addView(hv, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
@@ -299,10 +305,8 @@ class WidgetArea(
             frame.addView(window, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT).apply {
                 setMargins(dp(ins[0]), dp(ins[1]), dp(ins[2]), dp(ins[3]))
             })
-            if (style != "none") frame.addView(FrameDecor(act).apply {
-                this.style = style
-                finish = Look.s(prefs, "icon_finish")
-            }, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+            if (style != "none") frame.addView(FrameDecor(act, prefs).apply { this.style = style },
+                FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
             stack.addView(frame, stack.LP(item.w, dp(item.h)))
             frame.post { tellSize(hv, id, hv.width, hv.height) }
         }
@@ -380,7 +384,7 @@ class WidgetArea(
     }
 
     private fun frameStyle(item: Item): String =
-        if (item.frame == "default") Look.s(prefs, "widget_frame") else item.frame
+        GoldFrames.normalise(if (item.frame == "default") Look.s(prefs, "widget_frame") else item.frame)
 
     private fun frameDialog(id: Int) {
         val list = saved()
@@ -389,7 +393,7 @@ class WidgetArea(
         val names = listOf("Same as all widgets (Customise → Screens)") + GoldFrames.STYLES.map { it.second }
         val ids = listOf("default") + GoldFrames.STYLES.map { it.first }
         act.dialog().setTitle("Frame")
-            .setSingleChoiceItems(names.toTypedArray(), ids.indexOf(list[pos].frame).coerceAtLeast(0)) { d, which ->
+            .setSingleChoiceItems(names.toTypedArray(), ids.indexOf(GoldFrames.normalise(list[pos].frame)).coerceAtLeast(0)) { d, which ->
                 d.dismiss()
                 list[pos].frame = ids[which]
                 save(list)

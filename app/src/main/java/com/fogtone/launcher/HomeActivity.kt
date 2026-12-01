@@ -406,7 +406,7 @@ class HomeActivity : Activity() {
         appsButton.applyLook(titleFont)
         widgetScreens.applyLook(tone)
         // Frames depend on the chosen frame and metal finish: redraw widgets when either changes.
-        val frameSig = str("widget_frame") + "|" + str("icon_finish")
+        val frameSig = str("widget_frame") + "|" + str("icon_finish") + "|" + int("frame_thick")
         if (frameSig != lastFrameSig) {
             if (lastFrameSig != null) { widgets.rebuild(); widgetScreens.rebuildWidgets() }
             lastFrameSig = frameSig
