@@ -491,6 +491,9 @@ class HomeActivity : Activity() {
 
         // Second dock: below the main dock (main dock starts above it) or above it. Its own "Move up" never moves the main dock.
         val d2lp = dock2.layoutParams as FrameLayout.LayoutParams
+        // Dock 2 can use the full screen width (the home column has side padding), with 14dp each side.
+        d2lp.marginStart = -content.paddingStart + dp(14)
+        d2lp.marginEnd = -content.paddingEnd + dp(14)
         d2lp.gravity = Gravity.BOTTOM or when (str("dock2_align")) {
             "left" -> Gravity.START
             "right" -> Gravity.END
@@ -567,7 +570,8 @@ class HomeActivity : Activity() {
     private fun gridMetrics(which: Int): Pair<Int, Int> {
         val cols = gridShape(which).first
         var margin = dp(int(if (which == 1) "dock_gap" else "dock2_gap"))
-        val avail = resources.displayMetrics.widthPixels - dp(28)
+        // Room across the screen, less the glass panel's padding so a full row (even 6 icons) fits inside it.
+        val avail = resources.displayMetrics.widthPixels - dp(28) - glassPad(which)
         val size = minOf(dp(int(if (which == 1) "dock_size" else "dock2_size")), avail / cols - 2 * margin)
         if (which == 2 && str("dock2_align") == "spread") margin = maxOf(margin, (avail - cols * size) / (cols * 2))
         return size to margin
@@ -1007,7 +1011,8 @@ class HomeActivity : Activity() {
                 grid.setPadding(pad, pad, pad, pad)
                 val (size, _) = gridMetrics(if (grid === dock) 1 else 2)
                 val radius = minOf(dp(34).toFloat(), (size + 2f * pad) * 0.42f)
-                grid.background = GlassPanel(grid, wallpaperView, { blurredWall }, radius, if (mode == "gold") "metal" else "white", str("icon_finish"), tone)
+                val clear = int(if (grid === dock) "dock_glass_clear" else "dock2_glass_clear") / 100f
+                grid.background = GlassPanel(grid, wallpaperView, { blurredWall }, radius, if (mode == "gold") "metal" else "white", str("icon_finish"), tone, clear)
                 grid.elevation = dp(4).toFloat()
             }
         }

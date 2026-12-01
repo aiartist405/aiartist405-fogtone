@@ -26,7 +26,9 @@ class GlassPanel(
     private val radiusPx: Float,
     private val rim: String,
     private val finish: String,
-    private val tone: ColorFilter?
+    private val tone: ColorFilter?,
+    /** 0 = solid frosted glass, 1 = almost completely see-through. */
+    private val clear: Float = 0.2f
 ) : Drawable() {
     private val bmpPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
     private val tint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -53,17 +55,19 @@ class GlassPanel(
             m.preScale(scale, scale)
             m.postTranslate((wloc[0] - loc[0]).toFloat() - host.translationX * 0f, (wloc[1] - loc[1]).toFloat())
             bmpPaint.colorFilter = tone
+            bmpPaint.alpha = ((1f - clear * 0.92f) * 255).toInt().coerceIn(0, 255)
             c.drawBitmap(bmp, m, bmpPaint)
         } else {
             tint.shader = null
-            tint.color = 0x66101010
+            tint.color = LockScene.alpha(0xFF101010.toInt(), 0.4f * (1f - clear))
             c.drawRect(rect, tint)
         }
+        val k = 1f - clear * 0.8f
         // Frost: lighter at the top, a little darker at the bottom for depth.
-        tint.shader = LinearGradient(0f, rect.top, 0f, rect.bottom, intArrayOf(0x40FFFFFF, 0x1AFFFFFF, 0x26000000), floatArrayOf(0f, 0.45f, 1f), Shader.TileMode.CLAMP)
+        tint.shader = LinearGradient(0f, rect.top, 0f, rect.bottom, intArrayOf(LockScene.alpha(-1, 0.25f * k), LockScene.alpha(-1, 0.1f * k), LockScene.alpha(0xFF000000.toInt(), 0.15f * k)), floatArrayOf(0f, 0.45f, 1f), Shader.TileMode.CLAMP)
         c.drawRect(rect, tint)
         // Glossy sheen across the upper half.
-        tint.shader = LinearGradient(rect.left, rect.top, rect.right, rect.top + rect.height() * 0.6f, intArrayOf(0x33FFFFFF, 0x00FFFFFF, 0x14FFFFFF), floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP)
+        tint.shader = LinearGradient(rect.left, rect.top, rect.right, rect.top + rect.height() * 0.6f, intArrayOf(LockScene.alpha(-1, 0.2f * k), 0x00FFFFFF, LockScene.alpha(-1, 0.08f * k)), floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP)
         c.drawRect(rect.left, rect.top, rect.right, rect.top + rect.height() * 0.5f, tint)
         c.restore()
 

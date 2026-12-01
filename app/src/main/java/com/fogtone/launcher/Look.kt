@@ -208,7 +208,7 @@ object Look {
         "dock2_size" to 52, "dock2_gap" to 6, "dock2_raise" to 0, "dock_dx" to 0, "dock2_dx" to 0,
         "day_weight" to 600, "day_size" to 24, "day_gap" to 2,
         "apps_title_size" to 40, "apps_head_size" to 18, "apps_head_weight" to 500, "apps_label_size" to 12,
-        "tone" to 100, "apps_btn_size" to 100, "motion_strength" to 60, "motion_speed" to 100, "frame_thick" to 9, "dock_glass_pad" to 8, "lock_strength" to 100
+        "tone" to 100, "apps_btn_size" to 100, "motion_strength" to 60, "motion_speed" to 100, "frame_thick" to 9, "dock_glass_pad" to 8, "lock_strength" to 100, "dock_glass_clear" to 20, "dock2_glass_clear" to 20
     )
     val BOOL = mapOf(
         "date_zero" to true, "time_ampm" to true, "label_show" to true,

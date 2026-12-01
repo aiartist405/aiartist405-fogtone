@@ -171,6 +171,7 @@ class CustomisePanel(
                 slider("Button size", "dock_size", 34, 120, suffix = "dp")
                 slider("Spacing", "dock_gap", 1, 18, suffix = "dp")
                 chips("Glass panel", "dock_glass", listOf("off" to "Off", "glass" to "Frosted glass", "gold" to "Glass, gold rim"))
+                slider("Glass transparency", "dock_glass_clear", 0, 100, suffix = "%")
                 slider("Glass padding (both docks)", "dock_glass_pad", 2, 20, suffix = "dp")
                 note("Long-press a dock icon to change the app in it. The icon size inside each button is under Icons. Big buttons shrink to fit your screen if needed. 3 × 2 and 3 × 1 show the first 6 or 3 dock apps.")
             }
@@ -182,6 +183,7 @@ class CustomisePanel(
                 slider("Button size", "dock2_size", 34, 120, suffix = "dp")
                 slider("Spacing", "dock2_gap", 1, 18, suffix = "dp")
                 chips("Glass panel", "dock2_glass", listOf("off" to "Off", "glass" to "Frosted glass", "gold" to "Glass, gold rim"))
+                slider("Glass transparency", "dock2_glass_clear", 0, 100, suffix = "%")
                 chips("Icon backgrounds", "dock2_tiles", listOf("theme" to "Same as other icons", "none" to "No background") + Buttons.STYLES.filter { it.first != "none" })
                 slider("Move up", "dock2_raise", 0, 450, suffix = "dp")
                 slider("Move left / right", "dock2_dx", -200, 200, suffix = "dp")
