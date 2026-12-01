@@ -187,8 +187,8 @@ object GoldFrames {
         c.drawPath(p, goldFill(m, cy - r, cy + r)); c.drawPath(p, outline(d))
     }
 
-    private fun ornamentsBehind(c: Canvas, style: String, w: Float, h: Float, d: Float, t: Float, o: List<Float>, m: Metal) {
-        when (style) {
+    private fun ornamentsBehind(c: Canvas, kind: String, w: Float, h: Float, d: Float, t: Float, o: List<Float>, m: Metal) {
+        when (kind) {
             "tab" -> {
                 // A raised crest plate on top and a small one below, joined to the rim.
                 val y = o[1] + t * 0.5f
@@ -219,8 +219,8 @@ object GoldFrames {
         }
     }
 
-    private fun ornamentsFront(c: Canvas, style: String, w: Float, h: Float, d: Float, t: Float, o: List<Float>, m: Metal) {
-        when (style) {
+    private fun ornamentsFront(c: Canvas, kind: String, w: Float, h: Float, d: Float, t: Float, o: List<Float>, m: Metal) {
+        when (kind) {
             "tab" -> jewel(c, m, d, w / 2, (o[1] + t * 0.5f) * 0.55f, 4f * d)
             "hud" -> {
                 jewel(c, m, d, o[0] + 8 * d, o[1] + 8 * d, 3.4f * d)
