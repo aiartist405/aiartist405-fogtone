@@ -11,8 +11,8 @@ android {
         applicationId = "com.fogtone.launcher"
         minSdk = 26
         targetSdk = 35
-        versionCode = 16
-        versionName = "1.16"
+        versionCode = 17
+        versionName = "1.17"
     }
 
     signingConfigs {
@@ -40,4 +40,9 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+}
+
+dependencies {
+    // On-phone person cut-out for the lock screen (works offline, nothing is uploaded).
+    implementation("com.google.mlkit:segmentation-selfie:16.0.0-beta6")
 }

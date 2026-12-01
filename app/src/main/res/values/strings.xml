@@ -5,4 +5,6 @@
     <string name="search_hint">Search apps</string>
     <string name="w_train_label">Train to Leeds</string>
     <string name="w_train_desc">Dewsbury to Leeds: book in Uber or see train times</string>
+    <string name="lock_wp_label">Fogtone weather</string>
+    <string name="lock_wp_desc">A lock screen that changes with the weather, in your Fogtone colours</string>
 </resources>

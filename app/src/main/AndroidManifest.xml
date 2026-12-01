@@ -65,6 +65,18 @@
             </intent-filter>
         </activity>
 
+        <!-- Weather lock screen (live wallpaper) -->
+        <service
+            android:name=".LockWallpaperService"
+            android:exported="true"
+            android:label="@string/lock_wp_label"
+            android:permission="android.permission.BIND_WALLPAPER">
+            <intent-filter>
+                <action android:name="android.service.wallpaper.WallpaperService" />
+            </intent-filter>
+            <meta-data android:name="android.service.wallpaper" android:resource="@xml/lock_wallpaper" />
+        </service>
+
         <!-- Fogtone's own "Train to Leeds" widget -->
         <receiver
             android:name=".TrainWidget"

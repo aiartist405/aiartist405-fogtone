@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.ActivityOptions
 import android.app.AlertDialog
 import android.app.WallpaperManager
+import android.content.ComponentName
 import android.app.role.RoleManager
 import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
@@ -63,6 +64,7 @@ class HomeActivity : Activity() {
     companion object {
         private const val REQ_PICK = 41
         private const val REQ_ROLE = 42
+        private const val REQ_LOCK = 43
         private const val KEY_LABEL = "label"
         private const val KEY_ASKED_HOME = "asked_home"
     }
@@ -101,6 +103,8 @@ class HomeActivity : Activity() {
     private lateinit var living: LivingWallpaper
     private var isResumedNow = false
     private var lastFrameSig: String? = null
+    /** Small blurred copy of the wallpaper for the glass docks. */
+    private var blurredWall: android.graphics.Bitmap? = null
     private lateinit var drawer: LinearLayout
     private lateinit var search: EditText
     private lateinit var grid: GridView
@@ -417,6 +421,7 @@ class HomeActivity : Activity() {
         }
 
         // Label + dock placement
+        applyDockGlass()
         layoutBottom()
         updatePaddings()
         updateClock()
@@ -495,10 +500,10 @@ class HomeActivity : Activity() {
             val raise2 = dp(int("dock2_raise"))
             val base1 = if (align == "center" && showLabel) dp(46) else 0
             if (str("dock2_place") == "above") {
-                d2lp.bottomMargin = base1 + gridHeight(1) + dp(4) + raise2
+                d2lp.bottomMargin = base1 + gridHeight(1) + glassPad(1) + dp(4) + raise2
             } else {
                 d2lp.bottomMargin = raise2
-                val lift = gridHeight(2) + dp(4)
+                val lift = gridHeight(2) + glassPad(2) + dp(4)
                 dockLp.bottomMargin += lift
                 labelLp.bottomMargin += lift
             }
@@ -729,6 +734,10 @@ class HomeActivity : Activity() {
             ui.post {
                 wallpaperBitmap = bmp
                 wallpaperView.setImageBitmap(bmp)
+                io.execute {
+                    val b = try { GlassPanel.blur(bmp) } catch (e: Throwable) { null }
+                    ui.post { blurredWall = b; applyDockGlass() }
+                }
                 living.invalidateMask()
                 widgetScreens.setHomeWallpaper(bmp)
                 bgNews.setImageBitmap(news ?: bmp)
@@ -764,6 +773,21 @@ class HomeActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if ((listOf(widgets) + widgetScreens.areas).any { it.onResult(requestCode, resultCode, data) }) return
+        if (requestCode == REQ_LOCK && resultCode == RESULT_OK) {
+            val uri = data?.data ?: return
+            val (w, h) = screenSize()
+            toast("Saving your lock-screen photo…")
+            io.execute {
+                val ok = WallpaperStore.importPhoto(this, uri, (maxOf(w, h) * 1.2f).toInt(), LockScene.PHOTO_SLOT)
+                ui.post {
+                    if (!ok) { toast("Couldn't read that photo"); return@post }
+                    if (str("lock_mode") == "scene") prefs.edit().putString("lock_mode", "cutout").apply()
+                    redoCutout()
+                    panel?.refresh()
+                }
+            }
+            return
+        }
         if (requestCode == REQ_PICK && resultCode == RESULT_OK) {
             val uri = data?.data ?: return
             val (w, h) = screenSize()
@@ -773,6 +797,72 @@ class HomeActivity : Activity() {
                 ui.post { if (ok) loadWallpaper() else toast("Couldn't read that photo") }
             }
         }
+    }
+
+    // ---------------------------------------------------------------- weather lock screen
+
+    fun setLockWallpaper() {
+        val i = Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER)
+            .putExtra(WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT, ComponentName(this, LockWallpaperService::class.java))
+        try {
+            startActivity(i)
+            toast("Tap Set wallpaper, then choose Lock screen (or both)")
+        } catch (e: Exception) {
+            try { startActivity(Intent(WallpaperManager.ACTION_LIVE_WALLPAPER_CHOOSER)); toast("Pick “Fogtone weather”") } catch (e2: Exception) { toast("This phone didn't open the wallpaper picker") }
+        }
+    }
+
+    fun pickLockPhoto() {
+        val fallback = Intent(Intent.ACTION_GET_CONTENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE)
+        val modern = if (Build.VERSION.SDK_INT >= 33) Intent(MediaStore.ACTION_PICK_IMAGES).setType("image/*") else null
+        try { startActivityForResult(modern ?: fallback, REQ_LOCK) } catch (e: ActivityNotFoundException) {
+            try { startActivityForResult(fallback, REQ_LOCK) } catch (e2: Exception) { toast("No photo picker found") }
+        }
+    }
+
+    fun redoCutout() {
+        if (!WallpaperStore.hasCustom(this, LockScene.PHOTO_SLOT)) { pickLockPhoto(); return }
+        toast("Cutting you out of the photo…")
+        LockCutout.run(this) { ok ->
+            toast(if (ok) "Done: you're in front of the weather now" else "Couldn't find a person in that photo. Try a clearer one.")
+            // Nudge the lock screen to redraw.
+            prefs.edit().putLong("lock_cut_time", System.currentTimeMillis()).apply()
+        }
+    }
+
+    fun editLockPlace() {
+        val input = EditText(this).apply {
+            setText(str("lock_place"))
+            setSelection(text.length)
+            setTextColor(0xFFF3E6CF.toInt())
+            hint = "e.g. Dewsbury"
+        }
+        dialog().setTitle("Town for the weather")
+            .setView(FrameLayout(this).apply { setPadding(dp(22), dp(8), dp(22), 0); addView(input) })
+            .setPositiveButton("Save") { _, _ ->
+                val t = input.text.toString().trim()
+                if (t.isNotEmpty()) prefs.edit().putString("lock_place", t).apply()
+                io.execute {
+                    val now = Weather.fetch(prefs)
+                    ui.post {
+                        toast(if (now != null) "${now.place}: ${now.tempText}, ${now.label}" else "Couldn't find the weather for that place")
+                        panel?.refresh()
+                    }
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    fun lockStatus(): String {
+        val wx = Weather.cached(prefs)
+        if (wx == null) {
+            if (Weather.isStale(prefs)) io.execute { if (Weather.fetch(prefs) != null) ui.post { panel?.refresh() } }
+            return "Checking the weather for ${str("lock_place")}…"
+        }
+        val mins = ((System.currentTimeMillis() - wx.time) / 60000).toInt()
+        val ago = if (mins < 1) "just now" else if (mins < 60) "$mins min ago" else "${mins / 60} h ago"
+        return "Now in ${wx.place}: ${wx.tempText}, ${wx.label} (checked $ago)"
     }
 
     fun applySystemWallpaper() {
@@ -903,6 +993,29 @@ class HomeActivity : Activity() {
         icon.layoutParams = lp
     }
 
+    /** Frosted glass behind the dock icons (each dock has its own setting). */
+    private fun applyDockGlass() {
+        val tone = wallpaperView.colorFilter
+        for ((grid, key) in listOf(dock to "dock_glass", dock2 to "dock2_glass")) {
+            val mode = str(key)
+            if (mode == "off") {
+                grid.background = null
+                grid.setPadding(0, 0, 0, 0)
+                grid.elevation = 0f
+            } else {
+                val pad = dp(int("dock_glass_pad"))
+                grid.setPadding(pad, pad, pad, pad)
+                val (size, _) = gridMetrics(if (grid === dock) 1 else 2)
+                val radius = minOf(dp(34).toFloat(), (size + 2f * pad) * 0.42f)
+                grid.background = GlassPanel(grid, wallpaperView, { blurredWall }, radius, if (mode == "gold") "metal" else "white", str("icon_finish"), tone)
+                grid.elevation = dp(4).toFloat()
+            }
+        }
+    }
+
+    /** Extra height a glass panel adds around a dock. */
+    private fun glassPad(which: Int): Int = if (str(if (which == 1) "dock_glass" else "dock2_glass") == "off") 0 else 2 * dp(int("dock_glass_pad"))
+
     private fun buildDock() {
         dock.removeAllViews()
         val (cols, rows, count) = gridShape(1)
@@ -960,6 +1073,12 @@ class HomeActivity : Activity() {
             } else {
                 iv.setImageResource(R.drawable.ic_plus)
                 iv.alpha = 0.35f
+            }
+            // Dock 2 can have its own icon backgrounds (or none).
+            val tiles = str("dock2_tiles")
+            if (tiles != "theme") {
+                btn.background = if (tiles == "none") null else Buttons.background(tiles, str("button_shape"), size, maxOf(1, dp(1)))
+                btn.elevation = if (tiles == "black" || tiles == "smoke") dp(6).toFloat() else 0f
             }
             btn.contentDescription = e?.label ?: "Empty slot in second dock"
             btn.setOnClickListener { v -> if (e != null) launch(e, v) else pickAppForSlot2(i) }

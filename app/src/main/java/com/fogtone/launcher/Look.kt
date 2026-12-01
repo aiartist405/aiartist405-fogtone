@@ -195,7 +195,9 @@ object Look {
         "apps_title_font" to "month", "apps_title_color" to "gold", "apps_head_font" to "sys_sans",
         "apps_head_color" to "gold", "apps_label_font" to "sys_sans", "apps_label_color" to "cream",
         "icon_finish" to "gold", "button_style" to "black", "button_shape" to "rounded",
-        "tone_style" to "fog", "apps_btn_style" to "pill", "swipe_up" to "widgets", "widget_frame" to "none"
+        "tone_style" to "fog", "apps_btn_style" to "pill", "swipe_up" to "widgets", "widget_frame" to "none",
+        "dock_glass" to "off", "dock2_glass" to "glass", "dock2_tiles" to "theme",
+        "lock_mode" to "scene", "lock_place" to "Dewsbury", "lock_force" to "auto", "lock_time" to "auto"
     )
     val INT = mapOf(
         "date_weight" to 700, "date_size" to 88,
@@ -206,13 +208,13 @@ object Look {
         "dock2_size" to 52, "dock2_gap" to 6, "dock2_raise" to 0, "dock_dx" to 0, "dock2_dx" to 0,
         "day_weight" to 600, "day_size" to 24, "day_gap" to 2,
         "apps_title_size" to 40, "apps_head_size" to 18, "apps_head_weight" to 500, "apps_label_size" to 12,
-        "tone" to 100, "apps_btn_size" to 100, "motion_strength" to 60, "motion_speed" to 100, "frame_thick" to 9
+        "tone" to 100, "apps_btn_size" to 100, "motion_strength" to 60, "motion_speed" to 100, "frame_thick" to 9, "dock_glass_pad" to 8, "lock_strength" to 100
     )
     val BOOL = mapOf(
         "date_zero" to true, "time_ampm" to true, "label_show" to true,
         "touch_ripple" to true, "touch_water" to true, "touch_haptic" to true,
         "dock2_show" to true, "day_show" to true, "news_big" to true, "apps_btn_show" to true,
-        "motion_on" to true, "motion_clouds" to true, "motion_leaves" to true, "motion_gold" to true, "motion_shine" to true
+        "motion_on" to true, "motion_clouds" to true, "motion_leaves" to true, "motion_gold" to true, "motion_shine" to true, "lock_text" to true
     )
 
     // Never crash on a setting stored with an unexpected type: fall back to the default.

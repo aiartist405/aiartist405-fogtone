@@ -26,7 +26,7 @@ class CustomisePanel(
         private const val GOLD = 0xFFF3D4A4.toInt()
         private const val CREAM = 0xFFF3E6CF.toInt()
         private const val DIM = 0x99F3E6CF.toInt()
-        private val TABS = listOf("Presets", "Date", "Day", "Month", "Time", "Layout", "Dock", "Dock 2", "Screens", "Motion", "All apps", "Icons", "My apps", "Wallpaper")
+        private val TABS = listOf("Presets", "Date", "Day", "Month", "Time", "Layout", "Dock", "Dock 2", "Screens", "Lock screen", "Motion", "All apps", "Icons", "My apps", "Wallpaper")
         private const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
         private const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
     }
@@ -170,6 +170,8 @@ class CustomisePanel(
                 slider("Move left / right", "dock_dx", -200, 200, suffix = "dp")
                 slider("Button size", "dock_size", 34, 120, suffix = "dp")
                 slider("Spacing", "dock_gap", 1, 18, suffix = "dp")
+                chips("Glass panel", "dock_glass", listOf("off" to "Off", "glass" to "Frosted glass", "gold" to "Glass, gold rim"))
+                slider("Glass padding (both docks)", "dock_glass_pad", 2, 20, suffix = "dp")
                 note("Long-press a dock icon to change the app in it. The icon size inside each button is under Icons. Big buttons shrink to fit your screen if needed. 3 × 2 and 3 × 1 show the first 6 or 3 dock apps.")
             }
             "Dock 2" -> {
@@ -179,6 +181,8 @@ class CustomisePanel(
                 chips("Arrangement", "dock2_layout", listOf("3x1" to "3 × 1", "4x1" to "4 × 1", "5x1" to "5 × 1", "6x1" to "6 × 1", "4x2" to "4 × 2"))
                 slider("Button size", "dock2_size", 34, 120, suffix = "dp")
                 slider("Spacing", "dock2_gap", 1, 18, suffix = "dp")
+                chips("Glass panel", "dock2_glass", listOf("off" to "Off", "glass" to "Frosted glass", "gold" to "Glass, gold rim"))
+                chips("Icon backgrounds", "dock2_tiles", listOf("theme" to "Same as other icons", "none" to "No background") + Buttons.STYLES.filter { it.first != "none" })
                 slider("Move up", "dock2_raise", 0, 450, suffix = "dp")
                 slider("Move left / right", "dock2_dx", -200, 200, suffix = "dp")
                 note("Tap a + slot to add an app. Long-press an icon to change or remove it. Each dock moves on its own: moving this one never moves the main dock. When it sits below, the main dock starts just above it.")
@@ -205,6 +209,19 @@ class CustomisePanel(
                 }
                 action("+ Add a screen") { ws.addScreen() }
                 note("Swipe up from home for the first screen and keep swiping up for the next. Swipe left or right on any of them for today's news or my apps. Press and hold an empty space on a screen for quick options, or a widget to resize or remove it. The top of this list is the highest screen.")
+            }
+            "Lock screen" -> {
+                action("Set as my lock screen") { act.setLockWallpaper() }
+                note(act.lockStatus())
+                chips("Picture", "lock_mode", listOf("scene" to "Weather scene", "photo" to "My photo + weather", "cutout" to "Me in front of the weather"))
+                action(if (WallpaperStore.hasCustom(act, LockScene.PHOTO_SLOT)) "Change my photo" else "Choose my photo") { act.pickLockPhoto() }
+                if (Look.s(prefs, "lock_mode") == "cutout") action("Cut me out of the photo again") { act.redoCutout() }
+                action("Town for the weather: " + Look.s(prefs, "lock_place")) { act.editLockPlace() }
+                toggle("Show temperature and weather", "lock_text")
+                slider("Rain and snow", "lock_strength", 30, 160, suffix = "%")
+                chips("Try a look (Auto = real weather)", "lock_force", listOf("auto" to "Auto", "clear" to "Clear", "partly" to "Some cloud", "cloudy" to "Cloudy", "drizzle" to "Drizzle", "rain" to "Rain", "storm" to "Storm", "snow" to "Snow", "fog" to "Fog"))
+                chips("Time of day", "lock_time", listOf("auto" to "Auto", "day" to "Day", "night" to "Night"))
+                note("Everything is painted in black and your metal finish, so it always matches your theme. The cut-out happens on your phone; your photo isn't uploaded anywhere. Android puts its own clock and notifications on top.")
             }
             "Motion" -> {
                 toggle("Bring the wallpaper to life", "motion_on")
