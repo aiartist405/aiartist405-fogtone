@@ -137,9 +137,14 @@ class NewsPage(
 
     // ------------------------------------------------------------ public hooks
 
+    private var bigShown: Boolean? = null
+
     fun applyLook(titleFont: Typeface) {
         title.typeface = titleFont
         updateGreeting()
+        val big = Look.b(prefs, "news_big")
+        if (bigShown != null && bigShown != big) render()
+        bigShown = big
     }
 
     fun setInsets(top: Int, bottom: Int) {
@@ -446,7 +451,7 @@ class NewsPage(
 
         if (q.isNotEmpty() || filterId == SAVED) {
             sectionTitle(if (q.isNotEmpty()) "Results" else "Saved stories", "${items.size} stories")
-            items.take(80).forEach { row(it) }
+            items.take(80).forEach { story(it) }
         } else {
             val heroA = items.firstOrNull { it.image != null } ?: items.first()
             feed.addView(hero(heroA))
@@ -459,7 +464,7 @@ class NewsPage(
             val listItems = rest.filter { a -> carouselItems.none { it === a } }
             if (listItems.isNotEmpty()) {
                 sectionTitle("For you today", "${listItems.size} more stories")
-                listItems.take(70).forEach { row(it) }
+                listItems.take(70).forEach { story(it) }
             }
         }
         ui.post {
@@ -609,6 +614,60 @@ class NewsPage(
             c.scaleY = s
             c.alpha = 1f - 0.35f * dist
         }
+    }
+
+    /** Stories with a photo get a big picture card (like the cover story); the rest stay compact. */
+    private fun story(a: Article) {
+        if (Look.b(prefs, "news_big") && a.image != null) bigCard(a) else row(a)
+    }
+
+    private fun bigCard(a: Article) {
+        val w = act.resources.displayMetrics.widthPixels
+        val h = min(dp(340), (w * 0.7f).toInt())
+        val frame = FrameLayout(act).apply {
+            background = GradientDrawable().apply {
+                cornerRadius = dp(24).toFloat()
+                setColor(0xFF1C1915.toInt())
+            }
+            clipToOutline = true
+            elevation = dp(6).toFloat()
+        }
+        val img = ImageView(act).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
+        frame.addView(img, FrameLayout.LayoutParams(MATCH, MATCH))
+        loadImage(img, NewsFeeds.bigImage(a.image))
+        frame.addView(View(act).apply {
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(0x00000000, 0x30000000, 0xF0000000.toInt())
+            )
+        }, FrameLayout.LayoutParams(MATCH, MATCH))
+        val text = LinearLayout(act).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(16), dp(18), dp(18))
+        }
+        text.addView(badge(a), LinearLayout.LayoutParams(WRAP, WRAP))
+        text.addView(TextView(act).apply {
+            this.text = a.title
+            typeface = serif
+            textSize = 21f
+            maxLines = 3
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setTextColor(0xFFFFFFFF.toInt())
+            setLineSpacing(0f, 1.05f)
+        }, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(8) })
+        text.addView(TextView(act).apply {
+            this.text = meta(a)
+            textSize = 12f
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setTextColor(0xCCF3E6CF.toInt())
+        }, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(6) })
+        frame.addView(text, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.BOTTOM))
+        frame.setOnClickListener { openReader(a) }
+        pressable(frame)
+        frame.layoutParams = LinearLayout.LayoutParams(MATCH, h).apply { topMargin = dp(14) }
+        feed.addView(frame)
+        markReveal(frame)
     }
 
     private fun row(a: Article) {

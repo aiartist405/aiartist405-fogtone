@@ -26,7 +26,7 @@ class CustomisePanel(
         private const val GOLD = 0xFFF3D4A4.toInt()
         private const val CREAM = 0xFFF3E6CF.toInt()
         private const val DIM = 0x99F3E6CF.toInt()
-        private val TABS = listOf("Presets", "Date", "Month", "Time", "Layout", "Dock", "Dock 2", "Icons", "Wallpaper")
+        private val TABS = listOf("Presets", "Date", "Day", "Month", "Time", "Layout", "Dock", "Dock 2", "Icons", "My apps", "Wallpaper")
         private const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
         private const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
     }
@@ -116,6 +116,19 @@ class CustomisePanel(
                 colourChips("Colour", "date_color")
                 toggle("Leading zero (01 instead of 1)", "date_zero")
             }
+            "Day" -> {
+                val now = java.util.Date()
+                val loc = java.util.Locale.getDefault()
+                toggle("Show day of the week", "day_show")
+                chips("Style", "day_format", listOf("short_title", "short_upper", "short_lower", "full_title", "full_upper", "full_lower")
+                    .map { it to dayName(now, loc, it) })
+                chips("Position", "day_pos", listOf("above" to "Above the date", "between" to "Between date and time", "below" to "Below the time"))
+                fontChips("Font", "day_font")
+                weightSlider("Boldness", "day_weight", "day_font")
+                slider("Size", "day_size", 10, 90, suffix = "sp")
+                colourChips("Colour", "day_color")
+                slider("Spacing", "day_gap", -30, 60, suffix = "dp")
+            }
             "Month" -> {
                 val now = java.util.Date()
                 val loc = java.util.Locale.getDefault()
@@ -147,11 +160,14 @@ class CustomisePanel(
                 toggle("Gold ripple rings", "touch_ripple")
                 toggle("Water ripple on wallpaper (Android 13+)", "touch_water")
                 toggle("Light vibration", "touch_haptic")
+                label("News screen")
+                toggle("Big photo stories", "news_big")
             }
             "Dock" -> {
                 chips("Dock position", "dock_align", listOf("left" to "Left", "center" to "Centre", "right" to "Right"))
                 chips("Arrangement", "dock_layout", listOf("4x2" to "4 × 2", "2x4" to "2 × 4", "4x1" to "4 × 1", "3x2" to "3 × 2 (bigger)", "3x1" to "3 × 1 (biggest)"))
-                slider("Raise dock", "dock_raise", 0, 450, suffix = "dp")
+                slider("Move up", "dock_raise", 0, 450, suffix = "dp")
+                slider("Move left / right", "dock_dx", -200, 200, suffix = "dp")
                 slider("Button size", "dock_size", 34, 120, suffix = "dp")
                 slider("Spacing", "dock_gap", 1, 18, suffix = "dp")
                 note("Long-press a dock icon to change the app in it. The icon size inside each button is under Icons. Big buttons shrink to fit your screen if needed. 3 × 2 and 3 × 1 show the first 6 or 3 dock apps.")
@@ -164,7 +180,21 @@ class CustomisePanel(
                 slider("Button size", "dock2_size", 34, 120, suffix = "dp")
                 slider("Spacing", "dock2_gap", 1, 18, suffix = "dp")
                 slider("Move up", "dock2_raise", 0, 450, suffix = "dp")
-                note("Tap a + slot to add an app. Long-press an icon to change or remove it. When this dock sits below, the main dock moves up to make room.")
+                slider("Move left / right", "dock2_dx", -200, 200, suffix = "dp")
+                note("Tap a + slot to add an app. Long-press an icon to change or remove it. Each dock moves on its own: moving this one never moves the main dock. When it sits below, the main dock starts just above it.")
+            }
+            "My apps" -> {
+                chips("Title font (\"my apps\")", "apps_title_font", listOf("month" to "Same as month") + Fonts.ALL.map { it.id to it.name }, fonts = true)
+                slider("Title size", "apps_title_size", 20, 72, suffix = "sp")
+                colourChips("Title colour", "apps_title_color")
+                fontChips("Section heading font", "apps_head_font")
+                weightSlider("Heading boldness", "apps_head_weight", "apps_head_font")
+                slider("Heading size", "apps_head_size", 12, 36, suffix = "sp")
+                colourChips("Heading colour", "apps_head_color")
+                fontChips("App name font", "apps_label_font")
+                slider("App name size", "apps_label_size", 9, 20, suffix = "sp")
+                colourChips("App name colour", "apps_label_color")
+                note("The heading font is also used for + Section, Auto-sort and + Add apps.")
             }
             "Icons" -> {
                 chips("Metal finish", "icon_finish", Finish.OPTIONS, icons = true)

@@ -86,6 +86,7 @@ class HomeActivity : Activity() {
     private lateinit var dateText: TextView
     private lateinit var monthText: TextView
     private lateinit var timeText: TextView
+    private lateinit var dayText: TextView
     private lateinit var drawerButton: View
     private lateinit var labelText: TextView
     private lateinit var dock: GridLayout
@@ -144,6 +145,11 @@ class HomeActivity : Activity() {
         dateText = findViewById(R.id.dateText)
         monthText = findViewById(R.id.monthText)
         timeText = findViewById(R.id.timeText)
+        dayText = TextView(this).apply {
+            includeFontPadding = false
+            letterSpacing = 0.04f
+        }
+        clockBlock.addView(dayText, 0, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         drawerButton = findViewById(R.id.drawerButton)
         labelText = findViewById(R.id.labelText)
         dock = findViewById(R.id.dock)
@@ -173,7 +179,7 @@ class HomeActivity : Activity() {
         setupPager()
 
         // Metallic text needs its gradient re-sized whenever the text changes size.
-        for (tv in listOf(dateText, monthText, timeText)) {
+        for (tv in listOf(dateText, monthText, timeText, dayText)) {
             tv.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ -> shadeText(v as TextView) }
         }
 
@@ -279,6 +285,27 @@ class HomeActivity : Activity() {
         tlp.topMargin = dp(int("time_gap"))
         timeText.layoutParams = tlp
 
+        // Day of the week
+        dayText.visibility = if (bool("day_show")) View.VISIBLE else View.GONE
+        dayText.typeface = Fonts.get(this, str("day_font"), int("day_weight"))
+        dayText.textSize = int("day_size").toFloat()
+        setTextColour(dayText, str("day_color"))
+        val dayIndex = when (str("day_pos")) {
+            "between" -> 1
+            "below" -> 2
+            else -> 0
+        }
+        if (clockBlock.indexOfChild(dayText) != dayIndex) {
+            clockBlock.removeView(dayText)
+            clockBlock.addView(dayText, minOf(dayIndex, clockBlock.childCount))
+        }
+        val dlp = dayText.layoutParams as LinearLayout.LayoutParams
+        dlp.marginStart = dp(4)
+        dlp.leftMargin = dlp.marginStart
+        dlp.topMargin = if (dayIndex == 0) 0 else dp(int("day_gap"))
+        dlp.bottomMargin = if (dayIndex == 0) dp(int("day_gap")) else 0
+        dayText.layoutParams = dlp
+
         // Clock position
         val g = when (str("clock_align")) {
             "center" -> Gravity.CENTER_HORIZONTAL
@@ -305,7 +332,9 @@ class HomeActivity : Activity() {
         newsPage.applyLook(titleFont)
         sectionsPage.applyLook(
             titleFont,
-            listOf(str("button_style"), str("button_shape"), str("icon_finish"), int("icon_scale").toString()).joinToString("|")
+            (listOf(str("button_style"), str("button_shape"), str("icon_finish"), int("icon_scale").toString()) +
+                listOf("apps_title_font", "apps_title_color", "apps_head_font", "apps_head_color", "apps_label_font", "apps_label_color").map { str(it) } +
+                listOf("apps_title_size", "apps_head_size", "apps_head_weight", "apps_label_size").map { int(it).toString() }).joinToString("|")
         )
         rippleOverlay.color = when (str("icon_finish")) {
             "silver" -> 0xFFE6E8EB.toInt()
@@ -374,9 +403,14 @@ class HomeActivity : Activity() {
                 dockLp.bottomMargin = 0
             }
         }
-        labelLp.bottomMargin = dp(6)
+        // Main dock (and its label) move on their own.
+        val raise1 = dp(int("dock_raise"))
+        dockLp.bottomMargin += raise1
+        labelLp.bottomMargin = dp(6) + raise1
+        dock.translationX = dp(int("dock_dx")).toFloat()
+        dock2.translationX = dp(int("dock2_dx")).toFloat()
 
-        // Second dock: below the main dock (main dock and label move up) or above it.
+        // Second dock: below the main dock (main dock starts above it) or above it. Its own "Move up" never moves the main dock.
         val d2lp = dock2.layoutParams as FrameLayout.LayoutParams
         d2lp.gravity = Gravity.BOTTOM or when (str("dock2_align")) {
             "left" -> Gravity.START
@@ -385,11 +419,12 @@ class HomeActivity : Activity() {
         }
         if (bool("dock2_show")) {
             val raise2 = dp(int("dock2_raise"))
+            val base1 = if (align == "center" && showLabel) dp(46) else 0
             if (str("dock2_place") == "above") {
-                d2lp.bottomMargin = dockLp.bottomMargin + gridHeight(1) + dp(4) + raise2
+                d2lp.bottomMargin = base1 + gridHeight(1) + dp(4) + raise2
             } else {
                 d2lp.bottomMargin = raise2
-                val lift = raise2 + gridHeight(2) + dp(4)
+                val lift = gridHeight(2) + dp(4)
                 dockLp.bottomMargin += lift
                 labelLp.bottomMargin += lift
             }
@@ -436,7 +471,7 @@ class HomeActivity : Activity() {
             content.paddingLeft,
             insetTop + (h * int("clock_top") / 100f).toInt(),
             content.paddingRight,
-            insetBottom + dp(22) + dp(int("dock_raise"))
+            insetBottom + dp(22)
         )
         drawer.setPadding(dp(16), insetTop + dp(12), dp(16), maxOf(insetBottom, insetIme))
         newsPage.setInsets(insetTop, insetBottom)
@@ -540,6 +575,7 @@ class HomeActivity : Activity() {
         val loc = Locale.getDefault()
         dateText.text = SimpleDateFormat(if (bool("date_zero")) "dd" else "d", loc).format(now)
         monthText.text = monthName(now, loc, str("month_format"))
+        dayText.text = dayName(now, loc, str("day_format"))
         val use24 = when (str("time_format")) {
             "24" -> true
             "12" -> false
@@ -1171,6 +1207,20 @@ class HomeActivity : Activity() {
 }
 
 /** Month in the chosen style: december / December / DECEMBER / dec / Dec / DEC. */
+fun dayName(date: java.util.Date, loc: Locale, format: String): String {
+    val full = SimpleDateFormat("EEEE", loc).format(date)
+    val short = SimpleDateFormat("EEE", loc).format(date).trimEnd('.')
+    fun title(x: String) = x.lowercase(loc).replaceFirstChar { it.titlecase(loc) }
+    return when (format) {
+        "short_title" -> title(short)
+        "short_upper" -> short.uppercase(loc)
+        "short_lower" -> short.lowercase(loc)
+        "full_upper" -> full.uppercase(loc)
+        "full_lower" -> full.lowercase(loc)
+        else -> title(full)
+    }
+}
+
 fun monthName(date: java.util.Date, loc: Locale, format: String): String {
     val full = SimpleDateFormat("LLLL", loc).format(date)
     val short = SimpleDateFormat("LLL", loc).format(date).trimEnd('.')

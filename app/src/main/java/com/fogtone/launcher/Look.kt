@@ -190,6 +190,9 @@ object Look {
         "clock_align" to "left",
         "dock_align" to "right", "dock_layout" to "4x2",
         "dock2_layout" to "4x1", "dock2_align" to "spread", "dock2_place" to "below",
+        "day_format" to "full_title", "day_font" to "sys_sans", "day_color" to "ink", "day_pos" to "above",
+        "apps_title_font" to "month", "apps_title_color" to "gold", "apps_head_font" to "sys_sans",
+        "apps_head_color" to "gold", "apps_label_font" to "sys_sans", "apps_label_color" to "cream",
         "icon_finish" to "gold", "button_style" to "black", "button_shape" to "rounded",
         "tone_style" to "fog"
     )
@@ -199,13 +202,15 @@ object Look {
         "time_weight" to 600, "time_size" to 34, "time_gap" to 0,
         "clock_top" to 9, "clock_dx" to 0,
         "dock_raise" to 0, "dock_size" to 46, "dock_gap" to 5, "icon_scale" to 58,
-        "dock2_size" to 52, "dock2_gap" to 6, "dock2_raise" to 0,
+        "dock2_size" to 52, "dock2_gap" to 6, "dock2_raise" to 0, "dock_dx" to 0, "dock2_dx" to 0,
+        "day_weight" to 600, "day_size" to 24, "day_gap" to 2,
+        "apps_title_size" to 40, "apps_head_size" to 18, "apps_head_weight" to 500, "apps_label_size" to 12,
         "tone" to 100
     )
     val BOOL = mapOf(
         "date_zero" to true, "time_ampm" to true, "label_show" to true,
         "touch_ripple" to true, "touch_water" to true, "touch_haptic" to true,
-        "dock2_show" to true
+        "dock2_show" to true, "day_show" to true, "news_big" to true
     )
 
     // Never crash on a setting stored with an unexpected type: fall back to the default.

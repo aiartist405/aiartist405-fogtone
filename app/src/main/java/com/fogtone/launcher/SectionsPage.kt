@@ -108,6 +108,7 @@ class SectionsPage(
     private val title = TextView(act)
     private val scroll = ScrollView(act)
     private val list = LinearLayout(act)
+    private val headerButtons = ArrayList<TextView>()
 
     private var apps: List<AppEntry> = emptyList()
     private var sections: MutableList<Section> = load()
@@ -125,8 +126,8 @@ class SectionsPage(
         title.textSize = 40f
         title.setTextColor(GOLD)
         header.addView(title, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        header.addView(headerButton("+ Section") { addSectionDialog() })
-        header.addView(headerButton("Auto-sort") { confirmAutoSort() })
+        header.addView(headerButton("+ Section") { addSectionDialog() }.also { headerButtons.add(it) })
+        header.addView(headerButton("Auto-sort") { confirmAutoSort() }.also { headerButtons.add(it) })
         container.addView(header)
 
         list.orientation = LinearLayout.VERTICAL
@@ -140,7 +141,14 @@ class SectionsPage(
 
     /** Re-draws only when something that affects the icons has changed (keeps sliders smooth). */
     fun applyLook(titleFont: Typeface, signature: String) {
-        title.typeface = titleFont
+        val tf = Look.s(prefs, "apps_title_font")
+        title.typeface = if (tf == "month") titleFont else Fonts.get(act, tf, 400)
+        title.textSize = Look.i(prefs, "apps_title_size").toFloat()
+        paint(title, Look.s(prefs, "apps_title_color"))
+        for (b in headerButtons) {
+            b.typeface = headFont()
+            paint(b, Look.s(prefs, "apps_head_color"))
+        }
         if (signature != lookSignature) {
             lookSignature = signature
             render()
@@ -265,9 +273,9 @@ class SectionsPage(
         }
         head.addView(TextView(act).apply {
             text = s.name
-            textSize = 18f
-            setTextColor(GOLD)
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            textSize = Look.i(prefs, "apps_head_size").toFloat()
+            typeface = headFont()
+            paint(this, Look.s(prefs, "apps_head_color"))
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         head.addView(TextView(act).apply {
             text = "⋯"
@@ -293,7 +301,12 @@ class SectionsPage(
             val icon = cell.findViewById<ImageView>(R.id.icon)
             act.styleButton(frame, icon, iconBox)
             icon.setImageBitmap(act.iconFor(e))
-            cell.findViewById<TextView>(R.id.label).text = e.label
+            cell.findViewById<TextView>(R.id.label).apply {
+                text = e.label
+                textSize = Look.i(prefs, "apps_label_size").toFloat()
+                typeface = Fonts.get(act, Look.s(prefs, "apps_label_font"), 400)
+                paint(this, Look.s(prefs, "apps_label_color"))
+            }
             cell.setOnClickListener { act.launch(e, frame) }
             cell.setOnLongClickListener {
                 it.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
@@ -307,7 +320,8 @@ class SectionsPage(
             card.addView(TextView(act).apply {
                 text = "+ Add apps"
                 textSize = 15f
-                setTextColor(CREAM)
+                typeface = headFont()
+                paint(this, Look.s(prefs, "apps_label_color"))
                 setPadding(dp(6), dp(10), dp(6), dp(6))
                 setOnClickListener { pickApps(index) }
             })
@@ -445,6 +459,31 @@ class SectionsPage(
             }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
+    }
+
+    private fun headFont(): Typeface = Fonts.get(act, Look.s(prefs, "apps_head_font"), Look.i(prefs, "apps_head_weight"))
+
+    /** Solid colours, or a metal finish (gold, rose…) that is re-shaded whenever the text changes size. */
+    private fun paint(tv: TextView, id: String) {
+        val solid = TextColors.SOLID[id]
+        if (solid != null) {
+            tv.paint.shader = null
+            tv.setTextColor(solid)
+            tv.tag = null
+            return
+        }
+        tv.setTextColor(0xFFFFFFFF.toInt())
+        val first = tv.tag == null
+        tv.tag = id
+        val shade = {
+            val f = tv.tag as? String
+            if (f != null && tv.width > 0 && tv.height > 0) {
+                tv.paint.shader = Finish.shader(f, 0f, 0f, tv.width.toFloat(), tv.height.toFloat())
+                tv.invalidate()
+            }
+        }
+        if (first) tv.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> shade() }
+        shade()
     }
 
     private fun headerButton(text: String, onClick: () -> Unit): TextView = TextView(act).apply {
