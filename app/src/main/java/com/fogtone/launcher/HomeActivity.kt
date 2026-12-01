@@ -89,6 +89,7 @@ class HomeActivity : Activity() {
     private lateinit var drawerButton: View
     private lateinit var labelText: TextView
     private lateinit var dock: GridLayout
+    private lateinit var dock2: GridLayout
     private lateinit var drawer: LinearLayout
     private lateinit var search: EditText
     private lateinit var grid: GridView
@@ -98,6 +99,7 @@ class HomeActivity : Activity() {
 
     private var apps: List<AppEntry> = emptyList()
     private var dockSlots: Array<AppEntry?> = arrayOfNulls(AppRepo.DOCK_SIZE)
+    private var dock2Slots: Array<AppEntry?> = arrayOfNulls(AppRepo.DOCK2_SIZE)
     private val drawerAdapter = AppGridAdapter()
     private var drawerOpen = false
     private var panel: CustomisePanel? = null
@@ -145,6 +147,11 @@ class HomeActivity : Activity() {
         drawerButton = findViewById(R.id.drawerButton)
         labelText = findViewById(R.id.labelText)
         dock = findViewById(R.id.dock)
+        dock2 = GridLayout(this).apply { clipChildren = false }
+        (dock.parent as FrameLayout).addView(
+            dock2,
+            FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
+        )
         drawer = findViewById(R.id.drawer)
         search = findViewById(R.id.search)
         grid = findViewById(R.id.grid)
@@ -316,6 +323,7 @@ class HomeActivity : Activity() {
             reloadApps()
         } else {
             buildDock()
+            buildDock2()
             drawerAdapter.notifyDataSetChanged()
         }
     }
@@ -366,8 +374,60 @@ class HomeActivity : Activity() {
                 dockLp.bottomMargin = 0
             }
         }
+        labelLp.bottomMargin = dp(6)
+
+        // Second dock: below the main dock (main dock and label move up) or above it.
+        val d2lp = dock2.layoutParams as FrameLayout.LayoutParams
+        d2lp.gravity = Gravity.BOTTOM or when (str("dock2_align")) {
+            "left" -> Gravity.START
+            "right" -> Gravity.END
+            else -> Gravity.CENTER_HORIZONTAL
+        }
+        if (bool("dock2_show")) {
+            val raise2 = dp(int("dock2_raise"))
+            if (str("dock2_place") == "above") {
+                d2lp.bottomMargin = dockLp.bottomMargin + gridHeight(1) + dp(4) + raise2
+            } else {
+                d2lp.bottomMargin = raise2
+                val lift = raise2 + gridHeight(2) + dp(4)
+                dockLp.bottomMargin += lift
+                labelLp.bottomMargin += lift
+            }
+        }
         dock.requestLayout()
+        dock2.requestLayout()
         drawerButton.requestLayout()
+    }
+
+    /** Columns, rows and slot count for dock 1 or dock 2. */
+    private fun gridShape(which: Int): Triple<Int, Int, Int> =
+        if (which == 1) when (str("dock_layout")) {
+            "2x4" -> Triple(2, 4, 8)
+            "4x1" -> Triple(4, 1, 4)
+            "3x2" -> Triple(3, 2, 6)
+            "3x1" -> Triple(3, 1, 3)
+            else -> Triple(4, 2, 8)
+        } else when (str("dock2_layout")) {
+            "3x1" -> Triple(3, 1, 3)
+            "5x1" -> Triple(5, 1, 5)
+            "6x1" -> Triple(6, 1, 6)
+            "4x2" -> Triple(4, 2, 8)
+            else -> Triple(4, 1, 4)
+        }
+
+    /** Button size and margin in px, shrunk to fit the screen; dock 2 can spread across the full width. */
+    private fun gridMetrics(which: Int): Pair<Int, Int> {
+        val cols = gridShape(which).first
+        var margin = dp(int(if (which == 1) "dock_gap" else "dock2_gap"))
+        val avail = resources.displayMetrics.widthPixels - dp(28)
+        val size = minOf(dp(int(if (which == 1) "dock_size" else "dock2_size")), avail / cols - 2 * margin)
+        if (which == 2 && str("dock2_align") == "spread") margin = maxOf(margin, (avail - cols * size) / (cols * 2))
+        return size to margin
+    }
+
+    private fun gridHeight(which: Int): Int {
+        val (size, margin) = gridMetrics(which)
+        return gridShape(which).second * (size + 2 * margin)
     }
 
     private fun updatePaddings() {
@@ -592,11 +652,15 @@ class HomeActivity : Activity() {
         io.execute {
             val list = repo.loadApps()
             val slots = repo.dock(list)
+            val slots2 = repo.dock2(list)
             list.forEach { IconStyler.styled(it.key, iconPx, finish) { repo.icon(it) } }
             ui.post {
                 apps = list
                 dockSlots = slots
+                dock2Slots = slots2
                 buildDock()
+                buildDock2()
+                layoutBottom()
                 filter(search.text.toString())
                 sectionsPage.setApps(list)
             }
@@ -622,19 +686,10 @@ class HomeActivity : Activity() {
 
     private fun buildDock() {
         dock.removeAllViews()
-        val (cols, rows, count) = when (str("dock_layout")) {
-            "2x4" -> Triple(2, 4, 8)
-            "4x1" -> Triple(4, 1, 4)
-            "3x2" -> Triple(3, 2, 6)
-            "3x1" -> Triple(3, 1, 3)
-            else -> Triple(4, 2, 8)
-        }
+        val (cols, rows, count) = gridShape(1)
         dock.rowCount = rows
         dock.columnCount = cols
-        val margin = dp(int("dock_gap"))
-        // Never wider than the screen, however big the buttons are set.
-        val fit = (resources.displayMetrics.widthPixels - dp(28)) / cols - 2 * margin
-        val size = minOf(dp(int("dock_size")), fit)
+        val (size, margin) = gridMetrics(1)
         val iconSize = (size * int("icon_scale") / 100f).toInt().coerceAtLeast(dp(12))
         for (i in 0 until count) {
             val e = dockSlots[i]
@@ -661,6 +716,72 @@ class HomeActivity : Activity() {
             lp.setMargins(margin, margin, margin, margin)
             dock.addView(btn, lp)
         }
+    }
+
+    private fun buildDock2() {
+        dock2.removeAllViews()
+        if (!bool("dock2_show")) {
+            dock2.visibility = View.GONE
+            return
+        }
+        dock2.visibility = View.VISIBLE
+        val (cols, rows, count) = gridShape(2)
+        val (size, margin) = gridMetrics(2)
+        dock2.rowCount = rows
+        dock2.columnCount = cols
+        val iconSize = (size * int("icon_scale") / 100f).toInt().coerceAtLeast(dp(12))
+        for (i in 0 until count) {
+            val e = dock2Slots[i]
+            val btn = FrameLayout(this)
+            val iv = ImageView(this)
+            btn.addView(iv, FrameLayout.LayoutParams(iconSize, iconSize, Gravity.CENTER))
+            styleButton(btn, iv, size)
+            if (e != null) {
+                iv.setImageBitmap(iconFor(e, maxOf(iconPx, iconSize)))
+            } else {
+                iv.setImageResource(R.drawable.ic_plus)
+                iv.alpha = 0.35f
+            }
+            btn.contentDescription = e?.label ?: "Empty slot in second dock"
+            btn.setOnClickListener { v -> if (e != null) launch(e, v) else pickAppForSlot2(i) }
+            btn.setOnLongClickListener {
+                it.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                editSlot2(i)
+                true
+            }
+            val lp = GridLayout.LayoutParams(GridLayout.spec(i / cols), GridLayout.spec(i % cols))
+            lp.width = size
+            lp.height = size
+            lp.setMargins(margin, margin, margin, margin)
+            dock2.addView(btn, lp)
+        }
+    }
+
+    private fun setSlot2(i: Int, e: AppEntry?) {
+        repo.setDock2(i, e)
+        dock2Slots[i] = e
+        buildDock2()
+    }
+
+    private fun editSlot2(i: Int) {
+        val e = dock2Slots[i] ?: return pickAppForSlot2(i)
+        dialog().setTitle(e.label)
+            .setItems(arrayOf("Replace with another app", "Remove from second dock", "App info")) { _, which ->
+                when (which) {
+                    0 -> pickAppForSlot2(i)
+                    1 -> setSlot2(i, null)
+                    2 -> appInfo(e)
+                }
+            }.show()
+    }
+
+    private fun pickAppForSlot2(i: Int) {
+        if (apps.isEmpty()) return
+        val list = apps
+        dialog().setTitle("Choose an app")
+            .setAdapter(AppRowAdapter(list)) { _, which -> setSlot2(i, list[which]) }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
     }
 
     fun launch(e: AppEntry, from: View?) {
@@ -739,9 +860,12 @@ class HomeActivity : Activity() {
     }
 
     private fun chooseSlotFor(e: AppEntry) {
-        val names = Array(AppRepo.DOCK_SIZE) { i -> "Slot ${i + 1}  ·  ${dockSlots[i]?.label ?: "empty"}" }
+        val main = List(AppRepo.DOCK_SIZE) { i -> "Dock · Slot ${i + 1}  ·  ${dockSlots[i]?.label ?: "empty"}" }
+        val second = if (bool("dock2_show")) List(gridShape(2).third) { i -> "Dock 2 · Slot ${i + 1}  ·  ${dock2Slots[i]?.label ?: "empty"}" } else emptyList()
         dialog().setTitle("Put ${e.label} in…")
-            .setItems(names) { _, which -> setSlot(which, e) }
+            .setItems((main + second).toTypedArray()) { _, which ->
+                if (which < AppRepo.DOCK_SIZE) setSlot(which, e) else setSlot2(which - AppRepo.DOCK_SIZE, e)
+            }
             .show()
     }
 

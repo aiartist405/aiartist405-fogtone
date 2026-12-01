@@ -33,6 +33,7 @@ class AppRepo(private val ctx: Context, private val prefs: SharedPreferences) {
     companion object {
         const val PREFS = "fogtone"
         const val DOCK_SIZE = 8
+        const val DOCK2_SIZE = 8
 
         // Default dock mirrors the reference: browser, Pinterest, Telegram, Reddit /
         // camera, photos, messages, phone. "*x" = the phone's default app of that kind.
@@ -125,6 +126,23 @@ class AppRepo(private val ctx: Context, private val prefs: SharedPreferences) {
                 apps.firstOrNull { it.component.packageName == p }
             }
         }
+    }
+
+    /** The second dock starts empty; tap a + slot to fill it. */
+    fun dock2(apps: List<AppEntry>): Array<AppEntry?> {
+        val byKey = apps.associateBy { it.key }
+        return Array(DOCK2_SIZE) { i ->
+            val k = prefs.getString("dock2_$i", null) ?: return@Array null
+            byKey[k] ?: if (isShortcutKey(k)) null else ComponentName.unflattenFromString(k)?.packageName?.let { p ->
+                apps.firstOrNull { it.component.packageName == p }
+            }
+        }
+    }
+
+    fun setDock2(i: Int, e: AppEntry?) {
+        val ed = prefs.edit()
+        if (e == null) ed.remove("dock2_$i") else ed.putString("dock2_$i", e.key)
+        ed.apply()
     }
 
     fun setDock(i: Int, e: AppEntry?) {

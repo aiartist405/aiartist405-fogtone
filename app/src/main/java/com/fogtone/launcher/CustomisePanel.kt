@@ -26,7 +26,7 @@ class CustomisePanel(
         private const val GOLD = 0xFFF3D4A4.toInt()
         private const val CREAM = 0xFFF3E6CF.toInt()
         private const val DIM = 0x99F3E6CF.toInt()
-        private val TABS = listOf("Presets", "Date", "Month", "Time", "Layout", "Dock", "Icons", "Wallpaper")
+        private val TABS = listOf("Presets", "Date", "Month", "Time", "Layout", "Dock", "Dock 2", "Icons", "Wallpaper")
         private const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
         private const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
     }
@@ -155,6 +155,16 @@ class CustomisePanel(
                 slider("Button size", "dock_size", 34, 120, suffix = "dp")
                 slider("Spacing", "dock_gap", 1, 18, suffix = "dp")
                 note("Long-press a dock icon to change the app in it. The icon size inside each button is under Icons. Big buttons shrink to fit your screen if needed. 3 × 2 and 3 × 1 show the first 6 or 3 dock apps.")
+            }
+            "Dock 2" -> {
+                toggle("Show second dock", "dock2_show")
+                chips("Where", "dock2_place", listOf("below" to "Below main dock", "above" to "Above main dock"))
+                chips("Line up", "dock2_align", listOf("spread" to "Across the bottom", "left" to "Left", "center" to "Centre", "right" to "Right"))
+                chips("Arrangement", "dock2_layout", listOf("3x1" to "3 × 1", "4x1" to "4 × 1", "5x1" to "5 × 1", "6x1" to "6 × 1", "4x2" to "4 × 2"))
+                slider("Button size", "dock2_size", 34, 120, suffix = "dp")
+                slider("Spacing", "dock2_gap", 1, 18, suffix = "dp")
+                slider("Move up", "dock2_raise", 0, 450, suffix = "dp")
+                note("Tap a + slot to add an app. Long-press an icon to change or remove it. When this dock sits below, the main dock moves up to make room.")
             }
             "Icons" -> {
                 chips("Metal finish", "icon_finish", Finish.OPTIONS, icons = true)

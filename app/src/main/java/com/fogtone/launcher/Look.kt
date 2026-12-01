@@ -189,6 +189,7 @@ object Look {
         "time_font" to "sys_sans", "time_color" to "ink", "time_format" to "phone",
         "clock_align" to "left",
         "dock_align" to "right", "dock_layout" to "4x2",
+        "dock2_layout" to "4x1", "dock2_align" to "spread", "dock2_place" to "below",
         "icon_finish" to "gold", "button_style" to "black", "button_shape" to "rounded",
         "tone_style" to "fog"
     )
@@ -198,11 +199,13 @@ object Look {
         "time_weight" to 600, "time_size" to 34, "time_gap" to 0,
         "clock_top" to 9, "clock_dx" to 0,
         "dock_raise" to 0, "dock_size" to 46, "dock_gap" to 5, "icon_scale" to 58,
+        "dock2_size" to 52, "dock2_gap" to 6, "dock2_raise" to 0,
         "tone" to 100
     )
     val BOOL = mapOf(
         "date_zero" to true, "time_ampm" to true, "label_show" to true,
-        "touch_ripple" to true, "touch_water" to true, "touch_haptic" to true
+        "touch_ripple" to true, "touch_water" to true, "touch_haptic" to true,
+        "dock2_show" to true
     )
 
     // Never crash on a setting stored with an unexpected type: fall back to the default.
