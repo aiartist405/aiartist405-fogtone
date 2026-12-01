@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ink">#15120E</color>
+    <color name="script_gold">#ECCB8F</color>
+    <color name="gold">#F3D4A4</color>
+    <color name="gold_hint">#80F3D4A4</color>
+    <color name="drawer_bg">#EB0F0D0B</color>
+    <color name="dialog_bg">#1E1B17</color>
+    <color name="cream_text">#F3E6CF</color>
+    <color name="icon_bg">#1C1915</color>
+</resources>
