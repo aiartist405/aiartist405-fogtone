@@ -92,7 +92,6 @@ object Shops {
             v.setViewVisibility(R.id.s_logo, android.view.View.GONE)
         }
         v.setTextViewText(R.id.s_title, "Search ${shop.name}")
-        v.setTextViewText(R.id.s_sub, "Tap to search ${shop.name}")
         val base = shop.id.hashCode() and 0xFFFF
         v.setOnClickPendingIntent(R.id.s_search, pending(ctx, base, shop, "search"))
         val tiles = intArrayOf(R.id.s_t0, R.id.s_t1, R.id.s_t2)
