@@ -98,6 +98,8 @@ class HomeActivity : Activity() {
     private lateinit var appsLayer: FrameLayout
     private lateinit var appsButton: AppsButton
     private lateinit var widgetScreens: WidgetScreens
+    private lateinit var living: LivingWallpaper
+    private var isResumedNow = false
     private lateinit var drawer: LinearLayout
     private lateinit var search: EditText
     private lateinit var grid: GridView
@@ -182,6 +184,12 @@ class HomeActivity : Activity() {
         newsPage = NewsPage(this, prefs, findViewById(R.id.newsPage))
         sectionsPage = SectionsPage(this, prefs, findViewById(R.id.appsPage))
 
+        // Moving clouds / leaves / gold on the home wallpaper.
+        living = LivingWallpaper(wallpaperView, wallpaperView, prefs)
+        wallpaperView.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob ->
+            if (r - l != or - ol || b - t != ob - ot) living.invalidateMask()
+        }
+
         // All-apps button: lives on the home screen and slides with it.
         appsLayer = FrameLayout(this)
         root.addView(appsLayer, root.indexOfChild(pager) + 1, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -200,6 +208,8 @@ class HomeActivity : Activity() {
             pageDots.alpha = 1f - (off / h).coerceIn(0f, 1f)
             val open = off > h / 2f
             if (open != wasOpen) { wasOpen = open; updateStatusBar() }
+            // No need to animate the home wallpaper while a widget screen fully covers it.
+            if (::living.isInitialized) { if (off >= h - 1 || !isResumedNow) living.stop() else living.start() }
         }
         widgetScreens.onListChanged = { panel?.let { if (it.view.visibility == View.VISIBLE) it.refresh() } }
         root.addView(widgetScreens, root.indexOfChild(drawer), FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -252,10 +262,16 @@ class HomeActivity : Activity() {
         updateClock()
         reloadApps()
         maybeAskDefaultHome()
+        isResumedNow = true
+        living.start()
+        widgetScreens.setMotionAllowed(true)
     }
 
     override fun onPause() {
         super.onPause()
+        isResumedNow = false
+        living.stop()
+        widgetScreens.setMotionAllowed(false)
         if (clockRegistered) {
             unregisterReceiver(clockReceiver)
             clockRegistered = false
@@ -388,6 +404,10 @@ class HomeActivity : Activity() {
 
         appsButton.applyLook(titleFont)
         widgetScreens.applyLook(tone)
+        if (::living.isInitialized && isResumedNow) {
+            living.start()
+            widgetScreens.updateMotion()
+        }
 
         // Label + dock placement
         layoutBottom()
@@ -702,6 +722,7 @@ class HomeActivity : Activity() {
             ui.post {
                 wallpaperBitmap = bmp
                 wallpaperView.setImageBitmap(bmp)
+                living.invalidateMask()
                 widgetScreens.setHomeWallpaper(bmp)
                 bgNews.setImageBitmap(news ?: bmp)
                 bgApps.setImageBitmap(appsBg ?: bmp)
@@ -1289,6 +1310,7 @@ class HomeActivity : Activity() {
             "Customise look (fonts, sizes, dock, icons)…",
             "Add a widget…",
             "Widget screens…",
+            if (bool("motion_on")) "Turn wallpaper animation off" else "Turn wallpaper animation on",
             "Choose wallpaper photo",
             "Reset dock apps to defaults",
             "Set Fogtone as default home app"
@@ -1299,9 +1321,14 @@ class HomeActivity : Activity() {
                     0 -> openCustomise()
                     1 -> widgets.pick()
                     2 -> widgetScreens.openFirst()
-                    3 -> pickWallpaper()
-                    4 -> { repo.resetDock(); reloadApps() }
-                    5 -> openHomeSettings()
+                    3 -> {
+                        prefs.edit().putBoolean("motion_on", !bool("motion_on")).apply()
+                        applyLook(icons = false)
+                        toast(if (bool("motion_on")) "Animation on (Customise → Motion for more)" else "Animation off")
+                    }
+                    4 -> pickWallpaper()
+                    5 -> { repo.resetDock(); reloadApps() }
+                    6 -> openHomeSettings()
                 }
             }.show()
     }

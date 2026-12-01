@@ -289,6 +289,7 @@ class WidgetArea(
                     outline.setRoundRect(0, 0, view.width, view.height, dp(22).toFloat())
             }
             frame.addView(hv, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+            frame.addView(WidgetShine(act, prefs), FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
             stack.addView(frame, stack.LP(item.w, dp(item.h)))
             frame.post { tellSize(hv, id, frame.width, frame.height) }
         }

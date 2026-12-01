@@ -52,7 +52,9 @@ class WidgetScreens(
 
     private inner class Page(val id: String) {
         val root = FrameLayout(act)
+        val bgWrap = FrameLayout(act)
         val bg = ImageView(act).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
+        val living = LivingWallpaper(bg, bgWrap, prefs)
         val shade = View(act)
         val rings = RippleOverlay(act)
         val water = WaterRipple(bg)
@@ -123,11 +125,13 @@ class WidgetScreens(
     // ------------------------------------------------------------ building
 
     private fun build() {
+        for (p in pages) p.living.stop()
         removeAllViews()
         pages.clear()
         for (id in ids()) {
             val p = Page(id)
-            p.root.addView(p.bg, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+            p.bgWrap.addView(p.bg, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+            p.root.addView(p.bgWrap, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
             p.root.addView(p.shade, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
             p.root.addView(p.rings, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
             p.scroll.addView(p.col, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
@@ -218,6 +222,7 @@ class WidgetScreens(
             }
             val dim = prefs.getInt("wscr_dim_${p.id}", if (m == "blur") 2 else 1)
             val a = when (dim) { 0 -> 0x00; 1 -> 0x40; 2 -> 0x80; else -> 0xB8 }
+            p.living.invalidateMask()
             p.shade.background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                 intArrayOf((a shl 24) or 0x0B0907, ((a * 0.7f).toInt() shl 24) or 0x0B0907, (minOf(255, a + 0x30) shl 24) or 0x0B0907))
         }
@@ -230,7 +235,23 @@ class WidgetScreens(
         visibility = if (offset > 0.5f) View.VISIBLE else View.GONE
         pages.forEachIndexed { i, p -> p.root.translationY = (i + 1) * h - offset }
         if (offset <= 0.5f) translationX = 0f
+        updateMotion()
         onOffset?.invoke(offset, h)
+    }
+
+    private var motionAllowed = false
+
+    /** Only screens that are on show animate; everything pauses when Fogtone is in the background. */
+    fun setMotionAllowed(on: Boolean) {
+        motionAllowed = on
+        updateMotion()
+    }
+
+    fun updateMotion() {
+        pages.forEach { p ->
+            val showing = motionAllowed && visibility == View.VISIBLE && abs(p.root.translationY) < h
+            if (showing) p.living.start() else p.living.stop()
+        }
     }
 
     private fun animateTo(page: Int) {

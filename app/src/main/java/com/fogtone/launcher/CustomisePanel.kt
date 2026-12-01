@@ -26,7 +26,7 @@ class CustomisePanel(
         private const val GOLD = 0xFFF3D4A4.toInt()
         private const val CREAM = 0xFFF3E6CF.toInt()
         private const val DIM = 0x99F3E6CF.toInt()
-        private val TABS = listOf("Presets", "Date", "Day", "Month", "Time", "Layout", "Dock", "Dock 2", "Screens", "All apps", "Icons", "My apps", "Wallpaper")
+        private val TABS = listOf("Presets", "Date", "Day", "Month", "Time", "Layout", "Dock", "Dock 2", "Screens", "Motion", "All apps", "Icons", "My apps", "Wallpaper")
         private const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
         private const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
     }
@@ -202,6 +202,18 @@ class CustomisePanel(
                 }
                 action("+ Add a screen") { ws.addScreen() }
                 note("Swipe up from home for the first screen and keep swiping up for the next. Swipe left or right on any of them for today's news or my apps. Press and hold an empty space on a screen for quick options, or a widget to resize or remove it. The top of this list is the highest screen.")
+            }
+            "Motion" -> {
+                toggle("Bring the wallpaper to life", "motion_on")
+                toggle("Clouds drift across the sky", "motion_clouds")
+                toggle("Leaves and bushes sway", "motion_leaves")
+                toggle("Gold glistens", "motion_gold")
+                toggle("Light glints across widgets", "motion_shine")
+                slider("Strength", "motion_strength", 10, 100, suffix = "%")
+                slider("Speed", "motion_speed", 30, 250, suffix = "%")
+                note(if (LivingWallpaper.SUPPORTED)
+                    "Fogtone looks at your photo and only moves the sky, the leaves and the gold, so people stay still. It pauses when the screen is off. Works on the home screen and widget screens."
+                else "The moving wallpaper needs Android 13 or newer, so only the widget glint works on this phone.")
             }
             "All apps" -> {
                 toggle("Show the all apps button", "apps_btn_show")
