@@ -26,7 +26,7 @@ class CustomisePanel(
         private const val GOLD = 0xFFF3D4A4.toInt()
         private const val CREAM = 0xFFF3E6CF.toInt()
         private const val DIM = 0x99F3E6CF.toInt()
-        private val TABS = listOf("Presets", "Date", "Day", "Month", "Time", "Layout", "Dock", "Dock 2", "Icons", "My apps", "Wallpaper")
+        private val TABS = listOf("Presets", "Date", "Day", "Month", "Time", "Layout", "Dock", "Dock 2", "All apps", "Icons", "My apps", "Wallpaper")
         private const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
         private const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
     }
@@ -103,7 +103,7 @@ class CustomisePanel(
 
     // ------------------------------------------------------------ tabs
 
-    private fun showTab(t: String) {
+    fun showTab(t: String) {
         currentTab = t
         tabViews.forEach { styleChip(it, it.text == t) }
         body.removeAllViews()
@@ -182,6 +182,16 @@ class CustomisePanel(
                 slider("Move up", "dock2_raise", 0, 450, suffix = "dp")
                 slider("Move left / right", "dock2_dx", -200, 200, suffix = "dp")
                 note("Tap a + slot to add an app. Long-press an icon to change or remove it. Each dock moves on its own: moving this one never moves the main dock. When it sits below, the main dock starts just above it.")
+            }
+            "All apps" -> {
+                toggle("Show the all apps button", "apps_btn_show")
+                chips("Style", "apps_btn_style", listOf("pill" to "Black & gold pill", "glass" to "Frosted glass", "circle" to "Round icon", "text" to "Just the word"))
+                action("Change the button text") { act.editAppsButtonText() }
+                slider("Size", "apps_btn_size", 70, 160, suffix = "%")
+                action("Put it back above the dock") { act.resetAppsButton() }
+                note("Press and hold the button, then drag it anywhere on the home screen. Tap it to see all your apps.")
+                chips("Swiping up on home opens", "swipe_up", listOf("widgets" to "Widget screens", "apps" to "All apps"))
+                toggle("Also show the old bottom label", "label_show")
             }
             "My apps" -> {
                 chips("Page title font (my apps & today's news)", "apps_title_font", listOf("month" to "Same as month") + Fonts.ALL.map { it.id to it.name }, fonts = true)

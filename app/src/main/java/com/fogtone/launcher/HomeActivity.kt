@@ -92,6 +92,10 @@ class HomeActivity : Activity() {
     private lateinit var dock: GridLayout
     private lateinit var dock2: GridLayout
     private lateinit var widgets: WidgetArea
+    private lateinit var widgetHost: android.appwidget.AppWidgetHost
+    private lateinit var appsLayer: FrameLayout
+    private lateinit var appsButton: AppsButton
+    private lateinit var widgetScreens: WidgetScreens
     private lateinit var drawer: LinearLayout
     private lateinit var search: EditText
     private lateinit var grid: GridView
@@ -164,12 +168,29 @@ class HomeActivity : Activity() {
         grid = findViewById(R.id.grid)
 
         labelText.text = prefs.getString(KEY_LABEL, getString(R.string.default_label))
-        widgets = WidgetArea(this, prefs, content)
+        widgetHost = android.appwidget.AppWidgetHost(this, WidgetArea.HOST_ID)
+        widgets = WidgetArea(this, prefs, widgetHost, "widgets", content)
         widgets.place()
+        if (!prefs.getBoolean("migr_appsbtn", false)) {
+            // The new all-apps button takes over from the old bottom label (it can be turned back on in Customise).
+            prefs.edit().putBoolean("migr_appsbtn", true).putBoolean("label_show", false).apply()
+        }
 
         // Side pages
         newsPage = NewsPage(this, prefs, findViewById(R.id.newsPage))
         sectionsPage = SectionsPage(this, prefs, findViewById(R.id.appsPage))
+
+        // All-apps button: lives on the home screen and slides with it.
+        appsLayer = FrameLayout(this)
+        root.addView(appsLayer, root.indexOfChild(pager) + 1, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        appsButton = AppsButton(this, prefs) { openDrawer() }
+        appsButton.autoSpot = { dockSpot() }
+        appsLayer.addView(appsButton)
+
+        // Widget screens: swipe up from home.
+        widgetScreens = WidgetScreens(this, prefs, widgetHost)
+        widgetScreens.onOpenChanged = { updateStatusBar() }
+        root.addView(widgetScreens, root.indexOfChild(drawer), FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 
         // Touch ripple sits above the wallpaper, below the pages.
         rippleOverlay = RippleOverlay(this)
@@ -231,12 +252,12 @@ class HomeActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
-        widgets.start()
+        try { widgetHost.startListening() } catch (e: Exception) { }
     }
 
     override fun onStop() {
         super.onStop()
-        widgets.stop()
+        try { widgetHost.stopListening() } catch (e: Exception) { }
         closeDrawer(animate = false)
     }
 
@@ -250,6 +271,7 @@ class HomeActivity : Activity() {
         // Pressing Home while already home closes whatever is open.
         newsPage.closeReader(animate = false)
         if (drawerOpen) closeDrawer()
+        else widgetScreens.close()
         if (panel?.view?.visibility == View.VISIBLE) closeCustomise()
         if (pager.current != 1) pager.setPage(1, true)
     }
@@ -259,8 +281,9 @@ class HomeActivity : Activity() {
         // A home screen never closes itself; Back only closes overlays.
         when {
             newsPage.handleBack() -> Unit
-            panel?.view?.visibility == View.VISIBLE -> closeCustomise()
             drawerOpen -> closeDrawer()
+            widgetScreens.handleBack() -> Unit
+            panel?.view?.visibility == View.VISIBLE -> closeCustomise()
             pager.current != 1 -> pager.setPage(1, true)
         }
     }
@@ -350,6 +373,9 @@ class HomeActivity : Activity() {
             "rose" -> 0xFFF1C4B2.toInt()
             else -> 0xFFF3D4A4.toInt()
         }
+
+        appsButton.applyLook(titleFont)
+        widgetScreens.applyLook(titleFont, tone)
 
         // Label + dock placement
         layoutBottom()
@@ -441,6 +467,38 @@ class HomeActivity : Activity() {
         dock.requestLayout()
         dock2.requestLayout()
         drawerButton.requestLayout()
+        if (::appsButton.isInitialized) dock.post { appsButton.place() }
+    }
+
+    /** Centre-x and top of the docks, for the all-apps button's automatic spot. */
+    private fun dockSpot(): Pair<Int, Int> {
+        val rl = IntArray(2).also { root.getLocationInWindow(it) }
+        var top = Int.MAX_VALUE
+        for (d in listOf(dock, dock2)) {
+            if (d.visibility != View.VISIBLE || d.height == 0 || d.childCount == 0) continue
+            val l = IntArray(2).also { d.getLocationInWindow(it) }
+            top = minOf(top, l[1] - rl[1])
+        }
+        if (top == Int.MAX_VALUE) top = root.height - insetBottom - dp(120)
+        return root.width / 2 to top
+    }
+
+    fun resetAppsButton() = appsButton.resetPosition()
+
+    fun editAppsButtonText() {
+        val input = EditText(this).apply {
+            setText(prefs.getString("apps_btn_text", null) ?: "all apps")
+            setSelection(text.length)
+            setTextColor(0xFFF3E6CF.toInt())
+        }
+        dialog().setTitle("Button text")
+            .setView(FrameLayout(this).apply { setPadding(dp(22), dp(8), dp(22), 0); addView(input) })
+            .setPositiveButton("Save") { _, _ ->
+                prefs.edit().putString("apps_btn_text", input.text.toString().trim()).apply()
+                applyLook(icons = false)
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
     }
 
     /** Columns, rows and slot count for dock 1 or dock 2. */
@@ -483,6 +541,8 @@ class HomeActivity : Activity() {
             insetBottom + dp(22)
         )
         drawer.setPadding(dp(16), insetTop + dp(12), dp(16), maxOf(insetBottom, insetIme))
+        widgetScreens.setInsets(insetTop, insetBottom)
+        appsButton.place()
         newsPage.setInsets(insetTop, insetBottom)
         sectionsPage.setInsets(insetTop, insetBottom)
         (pageDots.layoutParams as FrameLayout.LayoutParams).bottomMargin = insetBottom + dp(6)
@@ -492,13 +552,15 @@ class HomeActivity : Activity() {
 
     // ---------------------------------------------------------------- customise panel
 
-    fun openCustomise() {
+    fun openCustomise(tab: String? = null) {
         closeDrawer(animate = false)
+        widgetScreens.close(animate = false)
         val p = panel ?: CustomisePanel(this, prefs) { icons -> applyLook(icons) }.also {
             panel = it
             root.addView(it.view)
         }
         placePanel()
+        if (tab != null) p.showTab(tab)
         p.view.visibility = View.VISIBLE
         p.view.alpha = 0f
         p.view.translationY = (if (p.atTop) -dp(80) else dp(80)).toFloat()
@@ -627,6 +689,7 @@ class HomeActivity : Activity() {
             ui.post {
                 wallpaperBitmap = bmp
                 wallpaperView.setImageBitmap(bmp)
+                widgetScreens.setHomeWallpaper(bmp)
                 bgNews.setImageBitmap(news ?: bmp)
                 bgApps.setImageBitmap(appsBg ?: bmp)
             }
@@ -659,7 +722,7 @@ class HomeActivity : Activity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (widgets.onResult(requestCode, resultCode, data)) return
+        if ((listOf(widgets) + widgetScreens.areas).any { it.onResult(requestCode, resultCode, data) }) return
         if (requestCode == REQ_PICK && resultCode == RESULT_OK) {
             val uri = data?.data ?: return
             val (w, h) = screenSize()
@@ -1079,7 +1142,8 @@ class HomeActivity : Activity() {
                 val dy = e2.y - start.y
                 if (abs(velocityY) < abs(velocityX)) return false
                 if (dy < -dp(60)) {
-                    openDrawer(); return true
+                    if (str("swipe_up") == "apps") openDrawer() else widgetScreens.open()
+                    return true
                 }
                 if (dy > dp(60)) {
                     expandNotifications(); return true
@@ -1113,6 +1177,7 @@ class HomeActivity : Activity() {
         pager.onScrollPos = { pos ->
             bgNews.alpha = (1f - pos).coerceIn(0f, 1f)
             bgApps.alpha = (pos - 1f).coerceIn(0f, 1f)
+            if (::appsLayer.isInitialized) appsLayer.translationX = -(pos - 1f) * root.width
         }
         pager.onPageChanged = { page ->
             updateDots(page)
@@ -1131,7 +1196,8 @@ class HomeActivity : Activity() {
 
     private fun updateStatusBar() {
         val onHome = !::pager.isInitialized || pager.current == 1
-        setLightStatusBar(onHome && !drawerOpen && WallpaperStore.lightTop(str("tone_style")))
+        val screensOpen = ::widgetScreens.isInitialized && widgetScreens.isOpen
+        setLightStatusBar(onHome && !drawerOpen && !screensOpen && WallpaperStore.lightTop(str("tone_style")))
     }
 
     private fun touchFeedback(x: Float, y: Float) {
@@ -1158,6 +1224,7 @@ class HomeActivity : Activity() {
         val items = arrayOf(
             "Customise look (fonts, sizes, dock, icons)…",
             "Add a widget…",
+            "Widget screens…",
             "Choose wallpaper photo",
             "Reset dock apps to defaults",
             "Set Fogtone as default home app"
@@ -1167,9 +1234,10 @@ class HomeActivity : Activity() {
                 when (which) {
                     0 -> openCustomise()
                     1 -> widgets.pick()
-                    2 -> pickWallpaper()
-                    3 -> { repo.resetDock(); reloadApps() }
-                    4 -> openHomeSettings()
+                    2 -> widgetScreens.open()
+                    3 -> pickWallpaper()
+                    4 -> { repo.resetDock(); reloadApps() }
+                    5 -> openHomeSettings()
                 }
             }.show()
     }

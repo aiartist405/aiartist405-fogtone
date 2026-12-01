@@ -195,7 +195,7 @@ object Look {
         "apps_title_font" to "month", "apps_title_color" to "gold", "apps_head_font" to "sys_sans",
         "apps_head_color" to "gold", "apps_label_font" to "sys_sans", "apps_label_color" to "cream",
         "icon_finish" to "gold", "button_style" to "black", "button_shape" to "rounded",
-        "tone_style" to "fog"
+        "tone_style" to "fog", "apps_btn_style" to "pill", "swipe_up" to "widgets"
     )
     val INT = mapOf(
         "date_weight" to 700, "date_size" to 88,
@@ -206,12 +206,12 @@ object Look {
         "dock2_size" to 52, "dock2_gap" to 6, "dock2_raise" to 0, "dock_dx" to 0, "dock2_dx" to 0,
         "day_weight" to 600, "day_size" to 24, "day_gap" to 2,
         "apps_title_size" to 40, "apps_head_size" to 18, "apps_head_weight" to 500, "apps_label_size" to 12,
-        "tone" to 100
+        "tone" to 100, "apps_btn_size" to 100
     )
     val BOOL = mapOf(
         "date_zero" to true, "time_ampm" to true, "label_show" to true,
         "touch_ripple" to true, "touch_water" to true, "touch_haptic" to true,
-        "dock2_show" to true, "day_show" to true, "news_big" to true
+        "dock2_show" to true, "day_show" to true, "news_big" to true, "apps_btn_show" to true
     )
 
     // Never crash on a setting stored with an unexpected type: fall back to the default.

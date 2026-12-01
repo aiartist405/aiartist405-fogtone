@@ -31,19 +31,23 @@ import kotlin.math.roundToInt
 class WidgetArea(
     private val act: HomeActivity,
     private val prefs: SharedPreferences,
-    private val content: LinearLayout
+    private val host: AppWidgetHost,
+    /** "widgets" for the home screen, "widgets_scr_<id>" for an extra screen. */
+    private val KEY: String,
+    /** Home screen only: the column the stack sits in (under the clock or above the docks). */
+    private val content: LinearLayout?,
+    /** Called after the stack changes, e.g. to show an "add a widget" hint on an empty screen. */
+    var onChanged: (() -> Unit)? = null
 ) {
     companion object {
         const val HOST_ID = 2611
         const val REQ_BIND = 51
         const val REQ_CONFIG = 52
-        private const val KEY = "widgets"
         private const val KEY_PLACE = "widgets_place"
         val SIZES = listOf("Small" to 96, "Medium" to 180, "Large" to 270, "Extra large" to 360)
     }
 
     private val mgr = AppWidgetManager.getInstance(act)
-    private val host = AppWidgetHost(act, HOST_ID)
     val stack = LinearLayout(act).apply {
         orientation = LinearLayout.VERTICAL
         clipChildren = false
@@ -95,11 +99,18 @@ class WidgetArea(
 
     // ------------------------------------------------------------ lifecycle
 
-    fun start() = try { host.startListening() } catch (e: Exception) { }
-    fun stop() = try { host.stopListening() } catch (e: Exception) { }
+    val count: Int get() = saved().size
+
+    /** Removes every widget in this area (when its screen is deleted). */
+    fun removeAll() {
+        for ((id, _) in saved()) try { host.deleteAppWidgetId(id) } catch (e: Exception) { }
+        prefs.edit().remove(KEY).apply()
+        stack.removeAllViews()
+    }
 
     /** Puts the stack under the clock ("top") or just above the docks ("bottom") and builds it. */
     fun place() {
+        val content = content ?: return rebuild()
         (stack.parent as? ViewGroup)?.removeView(stack)
         val top = (prefs.getString(KEY_PLACE, "top") ?: "top") == "top"
         // content = [clockBlock, spacer, bottomArea]
@@ -139,6 +150,7 @@ class WidgetArea(
             })
             frame.post { tellSize(hv, id, frame.width, frame.height) }
         }
+        onChanged?.invoke()
     }
 
     private fun tellSize(hv: AppWidgetHostView, id: Int, wPx: Int, hPx: Int) {
@@ -181,7 +193,7 @@ class WidgetArea(
         val items = mutableListOf("Size…")
         if (pos > 0) items.add("Move up")
         if (pos < list.size - 1) items.add("Move down")
-        items.add(if (top) "Show widgets above the docks" else "Show widgets under the clock")
+        if (content != null) items.add(if (top) "Show widgets above the docks" else "Show widgets under the clock")
         if (mgr.getAppWidgetInfo(id)?.configure != null) items.add("Widget settings")
         items.add("Add another widget…")
         items.add("Remove")
@@ -319,6 +331,8 @@ class WidgetArea(
     /** Called from HomeActivity.onActivityResult. Returns true if it was ours. */
     fun onResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
         val id = data?.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, pendingId) ?: pendingId
+        if (requestCode != REQ_BIND && requestCode != REQ_CONFIG) return false
+        if (pendingId == -1 && saved().none { it.first == id }) return false
         when (requestCode) {
             REQ_BIND -> {
                 if (resultCode == Activity.RESULT_OK && id != -1) configure(id, reconfigure = false)
