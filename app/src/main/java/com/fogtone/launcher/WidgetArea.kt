@@ -49,7 +49,7 @@ class WidgetArea(
     }
 
     /** One saved widget: id, width in ‰ of the row, height in dp. */
-    private data class Item(val id: Int, var w: Int, var h: Int)
+    private data class Item(val id: Int, var w: Int, var h: Int, var frame: String = "default")
 
     /** Lays widgets out left to right, wrapping into rows, like a phone's widget grid. */
     inner class FlowStack(ctx: Context) : ViewGroup(ctx) {
@@ -142,7 +142,7 @@ class WidgetArea(
                 it.h = (lp.hPx / act.resources.displayMetrics.density).roundToInt()
             }
             save(list)
-            tellSize(hv, widgetId, width, height)
+            tellSize(hv, widgetId, hv.width.takeIf { it > 0 } ?: width, hv.height.takeIf { it > 0 } ?: height)
         }
 
         override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
@@ -194,7 +194,7 @@ class WidgetArea(
                 }
                 MotionEvent.ACTION_UP -> {
                     parent?.requestDisallowInterceptTouchEvent(false)
-                    if (!moved && !dragW && !dragH) endResize() else tellSize(hv, widgetId, width, height)
+                    if (!moved && !dragW && !dragH) endResize() else tellSize(hv, widgetId, hv.width.takeIf { it > 0 } ?: width, hv.height.takeIf { it > 0 } ?: height)
                 }
                 MotionEvent.ACTION_CANCEL -> parent?.requestDisallowInterceptTouchEvent(false)
             }
@@ -234,12 +234,12 @@ class WidgetArea(
         (prefs.getString(KEY, "") ?: "").split(",").filter { it.contains(":") }.mapNotNull {
             val parts = it.split(":")
             val id = parts[0].toIntOrNull() ?: return@mapNotNull null
-            if (parts.size >= 3) Item(id, (parts[1].toIntOrNull() ?: 1000).coerceIn(200, 1000), (parts[2].toIntOrNull() ?: 180).coerceIn(50, 800))
+            if (parts.size >= 3) Item(id, (parts[1].toIntOrNull() ?: 1000).coerceIn(200, 1000), (parts[2].toIntOrNull() ?: 180).coerceIn(50, 800), parts.getOrNull(3) ?: "default")
             else Item(id, 1000, OLD_SIZES[(parts.getOrNull(1)?.toIntOrNull() ?: 1).coerceIn(0, OLD_SIZES.size - 1)])
         }.toMutableList()
 
     private fun save(list: List<Item>) =
-        prefs.edit().putString(KEY, list.joinToString(",") { "${it.id}:${it.w}:${it.h}" }).apply()
+        prefs.edit().putString(KEY, list.joinToString(",") { "${it.id}:${it.w}:${it.h}:${it.frame}" }).apply()
 
     // ------------------------------------------------------------ lifecycle
 
@@ -283,15 +283,28 @@ class WidgetArea(
             }
             hv.setAppWidget(id, info)
             val frame = Frame(act, id, hv)
-            frame.clipToOutline = true
-            frame.outlineProvider = object : ViewOutlineProvider() {
-                override fun getOutline(view: View, outline: Outline) =
-                    outline.setRoundRect(0, 0, view.width, view.height, dp(22).toFloat())
+            // The widget sits in a rounded window, inset to leave room for its gold frame (if any).
+            val style = frameStyle(item)
+            val ins = GoldFrames.insets(style)
+            val radius = dp(GoldFrames.innerRadius(style).toInt()).toFloat()
+            val window = FrameLayout(act).apply {
+                clipToOutline = true
+                outlineProvider = object : ViewOutlineProvider() {
+                    override fun getOutline(view: View, outline: Outline) =
+                        outline.setRoundRect(0, 0, view.width, view.height, radius)
+                }
             }
-            frame.addView(hv, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
-            frame.addView(WidgetShine(act, prefs), FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+            window.addView(hv, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+            window.addView(WidgetShine(act, prefs), FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+            frame.addView(window, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT).apply {
+                setMargins(dp(ins[0]), dp(ins[1]), dp(ins[2]), dp(ins[3]))
+            })
+            if (style != "none") frame.addView(FrameDecor(act).apply {
+                this.style = style
+                finish = Look.s(prefs, "icon_finish")
+            }, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
             stack.addView(frame, stack.LP(item.w, dp(item.h)))
-            frame.post { tellSize(hv, id, frame.width, frame.height) }
+            frame.post { tellSize(hv, id, hv.width, hv.height) }
         }
         onChanged?.invoke()
     }
@@ -338,7 +351,7 @@ class WidgetArea(
         if (pos < 0) return
         val label = mgr.getAppWidgetInfo(id)?.loadLabel(act.packageManager) ?: "Widget"
         val top = (prefs.getString(KEY_PLACE, "top") ?: "top") == "top"
-        val items = mutableListOf("Resize", "Quick sizes…")
+        val items = mutableListOf("Resize", "Quick sizes…", "Frame…")
         if (pos > 0) items.add("Move earlier")
         if (pos < list.size - 1) items.add("Move later")
         if (content != null) items.add(if (top) "Show widgets above the docks" else "Show widgets under the clock")
@@ -350,6 +363,7 @@ class WidgetArea(
                 when (items[which]) {
                     "Resize" -> frameFor(id)?.startResize()
                     "Quick sizes…" -> sizeDialog(id)
+                    "Frame…" -> frameDialog(id)
                     "Move earlier" -> { list.add(pos - 1, list.removeAt(pos)); save(list); rebuild() }
                     "Move later" -> { list.add(pos + 1, list.removeAt(pos)); save(list); rebuild() }
                     "Show widgets above the docks" -> { prefs.edit().putString(KEY_PLACE, "bottom").apply(); place() }
@@ -362,6 +376,24 @@ class WidgetArea(
                         rebuild()
                     }
                 }
+            }.show()
+    }
+
+    private fun frameStyle(item: Item): String =
+        if (item.frame == "default") Look.s(prefs, "widget_frame") else item.frame
+
+    private fun frameDialog(id: Int) {
+        val list = saved()
+        val pos = list.indexOfFirst { it.id == id }
+        if (pos < 0) return
+        val names = listOf("Same as all widgets (Customise → Screens)") + GoldFrames.STYLES.map { it.second }
+        val ids = listOf("default") + GoldFrames.STYLES.map { it.first }
+        act.dialog().setTitle("Frame")
+            .setSingleChoiceItems(names.toTypedArray(), ids.indexOf(list[pos].frame).coerceAtLeast(0)) { d, which ->
+                d.dismiss()
+                list[pos].frame = ids[which]
+                save(list)
+                rebuild()
             }.show()
     }
 

@@ -52,6 +52,8 @@ class WidgetScreens(
 
     private inner class Page(val id: String) {
         val root = FrameLayout(act)
+        /** Background (photo + shade). It doesn't slide: it fades in over home, like the side pages. */
+        val bgHolder = FrameLayout(act)
         val bgWrap = FrameLayout(act)
         val bg = ImageView(act).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
         val living = LivingWallpaper(bg, bgWrap, prefs)
@@ -131,8 +133,8 @@ class WidgetScreens(
         for (id in ids()) {
             val p = Page(id)
             p.bgWrap.addView(p.bg, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-            p.root.addView(p.bgWrap, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-            p.root.addView(p.shade, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+            p.bgHolder.addView(p.bgWrap, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+            p.bgHolder.addView(p.shade, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
             p.root.addView(p.rings, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
             p.scroll.addView(p.col, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
             p.root.addView(p.scroll, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
@@ -159,9 +161,11 @@ class WidgetScreens(
                 onListChanged?.invoke()
             }
             p.area.rebuild()
-            addView(p.root, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
             pages.add(p)
         }
+        // All backgrounds first (lowest screen at the bottom), then the sliding content on top.
+        for (p in pages) addView(p.bgHolder, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        for (p in pages) addView(p.root, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         pages.forEachIndexed { i, p -> decorate(p, i) }
         applyInsets()
         applyBackgrounds()
@@ -215,7 +219,7 @@ class WidgetScreens(
                 photo != null -> p.bg.setImageBitmap(photo)
                 else -> p.bg.setImageBitmap(homeBmp)
             }
-            p.root.setBackgroundColor(0xFF000000.toInt())
+            p.bgHolder.setBackgroundColor(0xFF000000.toInt())
             p.bg.colorFilter = tone
             if (Build.VERSION.SDK_INT >= 31) {
                 p.bg.setRenderEffect(if (m == "blur") RenderEffect.createBlurEffect(dp(28).toFloat(), dp(28).toFloat(), Shader.TileMode.CLAMP) else null)
@@ -233,7 +237,14 @@ class WidgetScreens(
     private fun setOffset(o: Float) {
         offset = o.coerceIn(0f, pages.size * h.toFloat())
         visibility = if (offset > 0.5f) View.VISIBLE else View.GONE
-        pages.forEachIndexed { i, p -> p.root.translationY = (i + 1) * h - offset }
+        pages.forEachIndexed { i, p ->
+            p.root.translationY = (i + 1) * h - offset
+            // Fades in as you swipe towards it; hidden once the screen above has fully faded in.
+            val a = ((offset - i * h) / h).coerceIn(0f, 1f)
+            val above = if (i + 1 < pages.size) ((offset - (i + 1) * h) / h).coerceIn(0f, 1f) else 0f
+            p.bgHolder.alpha = a
+            p.bgHolder.visibility = if (a > 0f && above < 1f) View.VISIBLE else View.INVISIBLE
+        }
         if (offset <= 0.5f) translationX = 0f
         updateMotion()
         onOffset?.invoke(offset, h)
@@ -247,9 +258,11 @@ class WidgetScreens(
         updateMotion()
     }
 
+    fun rebuildWidgets() = pages.forEach { it.area.rebuild() }
+
     fun updateMotion() {
         pages.forEach { p ->
-            val showing = motionAllowed && visibility == View.VISIBLE && abs(p.root.translationY) < h
+            val showing = motionAllowed && visibility == View.VISIBLE && p.bgHolder.visibility == View.VISIBLE
             if (showing) p.living.start() else p.living.stop()
         }
     }

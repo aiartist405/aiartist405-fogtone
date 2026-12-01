@@ -195,7 +195,7 @@ object Look {
         "apps_title_font" to "month", "apps_title_color" to "gold", "apps_head_font" to "sys_sans",
         "apps_head_color" to "gold", "apps_label_font" to "sys_sans", "apps_label_color" to "cream",
         "icon_finish" to "gold", "button_style" to "black", "button_shape" to "rounded",
-        "tone_style" to "fog", "apps_btn_style" to "pill", "swipe_up" to "widgets"
+        "tone_style" to "fog", "apps_btn_style" to "pill", "swipe_up" to "widgets", "widget_frame" to "none"
     )
     val INT = mapOf(
         "date_weight" to 700, "date_size" to 88,

@@ -100,6 +100,7 @@ class HomeActivity : Activity() {
     private lateinit var widgetScreens: WidgetScreens
     private lateinit var living: LivingWallpaper
     private var isResumedNow = false
+    private var lastFrameSig: String? = null
     private lateinit var drawer: LinearLayout
     private lateinit var search: EditText
     private lateinit var grid: GridView
@@ -404,6 +405,12 @@ class HomeActivity : Activity() {
 
         appsButton.applyLook(titleFont)
         widgetScreens.applyLook(tone)
+        // Frames depend on the chosen frame and metal finish: redraw widgets when either changes.
+        val frameSig = str("widget_frame") + "|" + str("icon_finish")
+        if (frameSig != lastFrameSig) {
+            if (lastFrameSig != null) { widgets.rebuild(); widgetScreens.rebuildWidgets() }
+            lastFrameSig = frameSig
+        }
         if (::living.isInitialized && isResumedNow) {
             living.start()
             widgetScreens.updateMotion()
