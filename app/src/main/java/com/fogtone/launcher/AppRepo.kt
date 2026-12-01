@@ -4,16 +4,28 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
+import android.content.pm.LauncherApps
 import android.content.pm.PackageManager
+import android.content.pm.ShortcutInfo
+import android.graphics.Rect
+import android.os.Bundle
+import android.os.Process
 import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.provider.MediaStore
 import android.provider.Telephony
 import android.telecom.TelecomManager
 
-class AppEntry(val label: String, val component: ComponentName) {
+class AppEntry(val label: String, val component: ComponentName, val shortcutId: String? = null) {
     val key: String = component.flattenToString()
+    /** True for a home-screen shortcut pinned by another app (e.g. a web app added from Brave or Chrome). */
+    val isShortcut: Boolean get() = shortcutId != null
 }
+
+/** Keys of pinned shortcuts look like "com.brave.browser/#shortcut/<id>". */
+const val SHORTCUT_PREFIX = "#shortcut/"
+fun shortcutKey(pkg: String, id: String): String = ComponentName(pkg, SHORTCUT_PREFIX + id).flattenToString()
+fun isShortcutKey(key: String): Boolean = key.contains("/" + SHORTCUT_PREFIX)
 
 /** Lists installed apps and remembers which ones are in the 8-slot dock. */
 class AppRepo(private val ctx: Context, private val prefs: SharedPreferences) {
@@ -42,23 +54,64 @@ class AppRepo(private val ctx: Context, private val prefs: SharedPreferences) {
     }
 
     private val pm: PackageManager = ctx.packageManager
+    private val launcherApps = ctx.getSystemService(Context.LAUNCHER_APPS_SERVICE) as LauncherApps
+    private val shortcutInfos = java.util.concurrent.ConcurrentHashMap<String, ShortcutInfo>()
 
     fun loadApps(): List<AppEntry> {
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         @Suppress("DEPRECATION")
         val infos = pm.queryIntentActivities(intent, 0)
-        return infos
+        val installed = infos
             .filter { it.activityInfo.packageName != ctx.packageName }
             .map {
                 val ai = it.activityInfo
                 AppEntry(it.loadLabel(pm).toString(), ComponentName(ai.packageName, ai.name))
             }
+        return (installed + loadPinnedShortcuts())
             .distinctBy { it.key }
             .sortedBy { it.label.lowercase() }
     }
 
+    /** Shortcuts other apps have pinned to this launcher (web apps from Brave/Chrome, contacts, etc.). */
+    private fun loadPinnedShortcuts(): List<AppEntry> = try {
+        if (!launcherApps.hasShortcutHostPermission()) emptyList() else {
+            val q = LauncherApps.ShortcutQuery().setQueryFlags(LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED)
+            val found = launcherApps.getShortcuts(q, Process.myUserHandle()) ?: emptyList()
+            shortcutInfos.clear()
+            found.filter { it.isEnabled }.map { s ->
+                val label = (s.shortLabel ?: s.longLabel ?: "Web app").toString()
+                val e = AppEntry(label, ComponentName(s.`package`, SHORTCUT_PREFIX + s.id), s.id)
+                shortcutInfos[e.key] = s
+                e
+            }
+        }
+    } catch (ex: Exception) {
+        emptyList()
+    }
+
+    fun launchShortcut(e: AppEntry, bounds: Rect?, opts: Bundle?): Boolean = try {
+        launcherApps.startShortcut(e.component.packageName, e.shortcutId!!, bounds, opts, Process.myUserHandle())
+        true
+    } catch (ex: Exception) {
+        false
+    }
+
+    /** Un-pins a shortcut (keeps the app's other pinned shortcuts). */
+    fun removeShortcut(e: AppEntry) {
+        try {
+            val pkg = e.component.packageName
+            val keep = shortcutInfos.values.filter { it.`package` == pkg && it.id != e.shortcutId }.map { it.id }
+            launcherApps.pinShortcuts(pkg, keep, Process.myUserHandle())
+            shortcutInfos.remove(e.key)
+        } catch (ex: Exception) {
+        }
+    }
+
     fun icon(e: AppEntry): Drawable = try {
-        pm.getActivityIcon(e.component)
+        if (e.isShortcut) {
+            shortcutInfos[e.key]?.let { launcherApps.getShortcutIconDrawable(it, ctx.resources.displayMetrics.densityDpi) }
+                ?: pm.getApplicationIcon(e.component.packageName)
+        } else pm.getActivityIcon(e.component)
     } catch (ex: Exception) {
         pm.defaultActivityIcon
     }
@@ -68,7 +121,7 @@ class AppRepo(private val ctx: Context, private val prefs: SharedPreferences) {
         val byKey = apps.associateBy { it.key }
         return Array(DOCK_SIZE) { i ->
             val k = prefs.getString("dock_$i", null) ?: return@Array null
-            byKey[k] ?: ComponentName.unflattenFromString(k)?.packageName?.let { p ->
+            byKey[k] ?: if (isShortcutKey(k)) null else ComponentName.unflattenFromString(k)?.packageName?.let { p ->
                 apps.firstOrNull { it.component.packageName == p }
             }
         }

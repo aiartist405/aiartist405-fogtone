@@ -14,6 +14,7 @@ import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
@@ -662,6 +663,15 @@ class HomeActivity : Activity() {
         val opts = from?.let {
             ActivityOptions.makeScaleUpAnimation(it, 0, 0, it.width, it.height).toBundle()
         }
+        if (e.isShortcut) {
+            val bounds = from?.let {
+                val loc = IntArray(2)
+                it.getLocationOnScreen(loc)
+                Rect(loc[0], loc[1], loc[0] + it.width, loc[1] + it.height)
+            }
+            if (!repo.launchShortcut(e, bounds, opts)) toast("Couldn't open ${e.label}")
+            return
+        }
         try {
             startActivity(intent, opts)
         } catch (ex: Exception) {
@@ -697,6 +707,19 @@ class HomeActivity : Activity() {
     }
 
     private fun appOptions(e: AppEntry) {
+        if (e.isShortcut) {
+            dialog().setTitle(e.label)
+                .setItems(arrayOf("Add to dock", "Remove")) { _, which ->
+                    when (which) {
+                        0 -> chooseSlotFor(e)
+                        1 -> io.execute {
+                            repo.removeShortcut(e)
+                            ui.post { reloadApps() }
+                        }
+                    }
+                }.show()
+            return
+        }
         dialog().setTitle(e.label)
             .setItems(arrayOf("Add to dock", "App info", "Uninstall")) { _, which ->
                 when (which) {

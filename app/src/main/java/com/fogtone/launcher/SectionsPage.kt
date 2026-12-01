@@ -158,7 +158,28 @@ class SectionsPage(
             sections = autoSort()
             save()
         }
+        addNewPins(newApps)
         render()
+    }
+
+    /** Web apps just added from a browser land in a "Web apps" section so they're easy to find. */
+    private fun addNewPins(newApps: List<AppEntry>) {
+        val pending = prefs.getStringSet(PinShortcutActivity.PREF_NEW, null)
+        if (pending.isNullOrEmpty()) return
+        val have = newApps.map { it.key }.toHashSet()
+        val waiting = HashSet<String>()
+        var changed = false
+        for (k in pending) {
+            if (k !in have) { waiting.add(k); continue }
+            if (sections.none { k in it.apps }) {
+                val s = sections.firstOrNull { it.name == "Web apps" }
+                    ?: Section("Web apps", mutableListOf()).also { sections.add(0, it) }
+                s.apps.add(k)
+                changed = true
+            }
+        }
+        prefs.edit().putStringSet(PinShortcutActivity.PREF_NEW, waiting).apply()
+        if (changed) save()
     }
 
     // ------------------------------------------------------------ storage
@@ -204,6 +225,7 @@ class SectionsPage(
 
     private fun entry(key: String): AppEntry? {
         apps.firstOrNull { it.key == key }?.let { return it }
+        if (isShortcutKey(key)) return null
         val pkg = key.substringBefore('/')
         return apps.firstOrNull { it.component.packageName == pkg }
     }

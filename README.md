@@ -33,6 +33,10 @@ Needs Android 8.0 or newer. Android 13+ gives the cleanest gold icons, because i
 - Each screen can have its own background photo (Customise → Wallpaper). The photos fade into each other as you swipe.
 - Tapping empty space sends a gold ripple out from your finger with a light vibration; on Android 13+ the wallpaper ripples like water too. Turn these on/off in Customise → Layout.
 
+
+## Web apps (Add to Home screen)
+Fogtone accepts home-screen shortcuts from other apps. In Brave or Chrome, open a site and use **Add to Home screen** / **Install app** (in Brave you may need to switch it on first under ⋯ → *Customise menu*). The web app appears in your app list with a gold icon, and in a **Web apps** section on the My apps screen. Long-press it to add it to the dock or remove it.
+
 ## Customising
 Long-press the clock (or long-press empty space → **Customise look**). A panel opens over the bottom half of the screen and every change shows live. Tap **⇅** to move the panel to the top so you can see the dock.
 
