@@ -209,6 +209,9 @@ class HomeActivity : Activity() {
         appsButton = AppsButton(this, prefs) { openDrawer() }
         appsButton.autoSpot = { dockSpot() }
         appsLayer.addView(appsButton)
+        // Widgets you drag to your own spot on home live on this full-screen layer (it slides with home).
+        widgets.freeLayer = appsLayer
+        widgets.rebuild()
 
         // Widget screens: swipe up from home.
         widgetScreens = WidgetScreens(this, prefs, widgetHost, pager)

@@ -37,8 +37,11 @@ class WidgetArea(
     /** Home screen only: the column the stack sits in (under the clock or above the docks). */
     private val content: LinearLayout?,
     /** Called after the stack changes, e.g. to show an "add a widget" hint on an empty screen. */
-    var onChanged: (() -> Unit)? = null
+    var onChanged: (() -> Unit)? = null,
+    /** Full-screen layer for widgets you've dragged to a spot of your own. */
+    var freeLayer: FrameLayout? = null
 ) {
+    private val freeFrames = ArrayList<View>()
     companion object {
         const val HOST_ID = 2611
         const val REQ_BIND = 51
@@ -49,10 +52,11 @@ class WidgetArea(
     }
 
     /** One saved widget: id, width in ‰ of the row, height in dp. */
-    private data class Item(val id: Int, var w: Int, var h: Int, var frame: String = "default", var tint: String = "off")
+    private data class Item(val id: Int, var w: Int, var h: Int, var frame: String = "default", var tint: String = "off", var fx: Int = -1, var fy: Int = -1)
 
     /** Recolour another app's widget so it matches the theme (it's a filter over the whole widget). */
-    private val TINTS = listOf("off" to "Original colours", "gold" to "Black & gold", "gold_bold" to "Black & gold, high contrast", "silver" to "Black & silver", "dim" to "Darker")
+    private val TINTS = listOf("off" to "Original colours", "gold" to "Black & gold", "gold_bold" to "Black & gold, high contrast", "silver" to "Black & silver", "dim" to "Darker",
+        "power" to "Gold power button (for VPN and other on/off widgets)")
 
     private fun tintFilter(id: String): android.graphics.ColorMatrixColorFilter? {
         val lr = 0.2126f; val lg = 0.7152f; val lb = 0.0722f
@@ -147,6 +151,11 @@ class WidgetArea(
      */
     private inner class Frame(ctx: Context, val widgetId: Int, val hv: AppWidgetHostView) : FrameLayout(ctx) {
         var stealing = false
+        var free = false
+        private var held = false
+        private var dragging = false
+        private var lastRawX = 0f
+        private var lastRawY = 0f
         var resizing = false
             private set
         private var downX = 0f
@@ -158,10 +167,13 @@ class WidgetArea(
         private var moved = false
         private val slop = android.view.ViewConfiguration.get(ctx).scaledTouchSlop
         private val overlay = ResizeOverlay(ctx)
+        // Press and hold: lift the widget. Drag to move it anywhere; let go without moving for the menu.
         private val longPress = Runnable {
             stealing = true
+            held = true
             performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
-            menu(widgetId)
+            animate().scaleX(1.04f).scaleY(1.04f).setDuration(120).start()
+            parent?.requestDisallowInterceptTouchEvent(true)
         }
 
         fun startResize() {
@@ -178,11 +190,17 @@ class WidgetArea(
             resizing = false
             stealing = false
             overlay.visibility = View.GONE
-            val lp = layoutParams as FlowStack.LP
             val list = saved()
             list.firstOrNull { it.id == widgetId }?.let {
-                it.w = lp.wPermille
-                it.h = (lp.hPx / act.resources.displayMetrics.density).roundToInt()
+                val lp = layoutParams
+                if (lp is FlowStack.LP) {
+                    it.w = lp.wPermille
+                    it.h = (lp.hPx / act.resources.displayMetrics.density).roundToInt()
+                } else {
+                    val lw = (parent as? View)?.width ?: 1
+                    it.w = ((width + stack.gap) * 1000f / (lw - dp(28) + stack.gap)).roundToInt().coerceIn(200, 1000)
+                    it.h = (height / act.resources.displayMetrics.density).roundToInt()
+                }
             }
             save(list)
             tellSize(hv, widgetId, hv.width.takeIf { it > 0 } ?: width, hv.height.takeIf { it > 0 } ?: height)
@@ -192,19 +210,44 @@ class WidgetArea(
             if (resizing) return resizeTouch(ev)
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    stealing = false
+                    stealing = false; held = false; dragging = false
                     downX = ev.rawX; downY = ev.rawY
+                    lastRawX = ev.rawX; lastRawY = ev.rawY
                     postDelayed(longPress, android.view.ViewConfiguration.getLongPressTimeout().toLong())
                 }
-                MotionEvent.ACTION_MOVE -> if (kotlin.math.abs(ev.rawX - downX) > slop || kotlin.math.abs(ev.rawY - downY) > slop) removeCallbacks(longPress)
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> removeCallbacks(longPress)
+                MotionEvent.ACTION_MOVE -> {
+                    if (held) {
+                        if (!dragging && (kotlin.math.abs(ev.rawX - downX) > slop || kotlin.math.abs(ev.rawY - downY) > slop)) dragging = true
+                        if (dragging) {
+                            translationX += ev.rawX - lastRawX
+                            translationY += ev.rawY - lastRawY
+                            elevation = dp(12).toFloat()
+                        }
+                        lastRawX = ev.rawX; lastRawY = ev.rawY
+                        return true
+                    }
+                    if (kotlin.math.abs(ev.rawX - downX) > slop || kotlin.math.abs(ev.rawY - downY) > slop) removeCallbacks(longPress)
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    removeCallbacks(longPress)
+                    if (held) {
+                        held = false
+                        animate().scaleX(1f).scaleY(1f).setDuration(120).start()
+                        elevation = 0f
+                        parent?.requestDisallowInterceptTouchEvent(false)
+                        if (dragging) { dragging = false; dropAt(this) }
+                        else if (ev.actionMasked == MotionEvent.ACTION_UP) menu(widgetId)
+                        return true
+                    }
+                }
             }
+            if (held) return true
             super.dispatchTouchEvent(ev)
             return true
         }
 
         private fun resizeTouch(ev: MotionEvent): Boolean {
-            val lp = layoutParams as FlowStack.LP
+            val lp = layoutParams
             val band = dp(36)
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
@@ -227,12 +270,18 @@ class WidgetArea(
                         val want = (startW + dx).coerceIn(row / 4f - gap, row.toFloat())
                         val twelfths = ((want + gap) * 12f / (row + gap)).roundToInt().coerceIn(3, 12)
                         val p = (twelfths * 1000 / 12f).roundToInt()
-                        if (p != lp.wPermille) { lp.wPermille = p; requestLayout(); performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK) }
+                        if (lp is FlowStack.LP) {
+                            if (p != lp.wPermille) { lp.wPermille = p; requestLayout(); performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK) }
+                        } else {
+                            val px = ((row - dp(28) + gap) * p / 1000f - gap).roundToInt()
+                            if (px != lp.width) { lp.width = px; layoutParams = lp; performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK) }
+                        }
                     }
                     if (dragH) {
                         val step = dp(10)
                         val hp = (((startH + dy) / step).roundToInt() * step).coerceIn(dp(60), dp(720))
-                        if (hp != lp.hPx) { lp.hPx = hp; lp.height = hp; requestLayout() }
+                        if (lp is FlowStack.LP) { if (hp != lp.hPx) { lp.hPx = hp; lp.height = hp; requestLayout() } }
+                        else if (hp != lp.height) { lp.height = hp; layoutParams = lp }
                     }
                 }
                 MotionEvent.ACTION_UP -> {
@@ -277,12 +326,13 @@ class WidgetArea(
         (prefs.getString(KEY, "") ?: "").split(",").filter { it.contains(":") }.mapNotNull {
             val parts = it.split(":")
             val id = parts[0].toIntOrNull() ?: return@mapNotNull null
-            if (parts.size >= 3) Item(id, (parts[1].toIntOrNull() ?: 1000).coerceIn(200, 1000), (parts[2].toIntOrNull() ?: 180).coerceIn(50, 800), parts.getOrNull(3) ?: "default", parts.getOrNull(4) ?: "off")
+            if (parts.size >= 3) Item(id, (parts[1].toIntOrNull() ?: 1000).coerceIn(200, 1000), (parts[2].toIntOrNull() ?: 180).coerceIn(50, 800), parts.getOrNull(3) ?: "default", parts.getOrNull(4) ?: "off",
+                parts.getOrNull(5)?.toIntOrNull() ?: -1, parts.getOrNull(6)?.toIntOrNull() ?: -1)
             else Item(id, 1000, OLD_SIZES[(parts.getOrNull(1)?.toIntOrNull() ?: 1).coerceIn(0, OLD_SIZES.size - 1)])
         }.toMutableList()
 
     private fun save(list: List<Item>) =
-        prefs.edit().putString(KEY, list.joinToString(",") { "${it.id}:${it.w}:${it.h}:${it.frame}:${it.tint}" }).apply()
+        prefs.edit().putString(KEY, list.joinToString(",") { "${it.id}:${it.w}:${it.h}:${it.frame}:${it.tint}:${it.fx}:${it.fy}" }).apply()
 
     // ------------------------------------------------------------ lifecycle
 
@@ -313,6 +363,8 @@ class WidgetArea(
 
     fun rebuild() {
         stack.removeAllViews()
+        freeFrames.forEach { (it.parent as? ViewGroup)?.removeView(it) }
+        freeFrames.clear()
         val list = saved()
         val alive = list.filter { mgr.getAppWidgetInfo(it.id) != null }
         if (alive.size != list.size) save(alive)
@@ -344,14 +396,39 @@ class WidgetArea(
                 }
             }
             window.addView(hv, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
-            tintFilter(item.tint)?.let { f -> hv.setLayerType(View.LAYER_TYPE_HARDWARE, android.graphics.Paint().apply { colorFilter = f }) }
-            window.addView(WidgetShine(act, prefs), FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+            if (item.tint == "power") {
+                // Hide the app's own design and show the gold button; a tap presses the app's real button.
+                hv.alpha = 0f
+                window.clipToOutline = false
+                window.addView(PowerSkin(act, prefs, hv), FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+            } else {
+                tintFilter(item.tint)?.let { f -> hv.setLayerType(View.LAYER_TYPE_HARDWARE, android.graphics.Paint().apply { colorFilter = f }) }
+                window.addView(WidgetShine(act, prefs), FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+            }
             frame.addView(window, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT).apply {
                 setMargins(dp(ins[0]), dp(ins[1]), dp(ins[2]), dp(ins[3]))
             })
             if (style != "none") frame.addView(FrameDecor(act, prefs).apply { this.style = style },
                 FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
-            stack.addView(frame, stack.LP(item.w, dp(item.h)))
+            val layer = freeLayer
+            if (item.fx >= 0 && layer != null) {
+                // A widget you've placed yourself: same size, at its own spot on the screen.
+                frame.free = true
+                layer.addView(frame, FrameLayout.LayoutParams(1, dp(item.h)))
+                freeFrames.add(frame)
+                fun place() {
+                    val lw = layer.width; val lh = layer.height
+                    if (lw == 0 || lh == 0) { layer.post { place() }; return }
+                    val cw = (((lw - dp(28) + stack.gap) * item.w / 1000f) - stack.gap).roundToInt().coerceAtLeast(dp(40))
+                    (frame.layoutParams as FrameLayout.LayoutParams).width = cw
+                    frame.layoutParams = frame.layoutParams
+                    frame.translationX = (lw * item.fx / 1000f).coerceIn(0f, (lw - cw).toFloat().coerceAtLeast(0f))
+                    frame.translationY = (lh * item.fy / 1000f).coerceIn(0f, (lh - dp(item.h)).toFloat().coerceAtLeast(0f))
+                }
+                place()
+            } else {
+                stack.addView(frame, stack.LP(item.w, dp(item.h)))
+            }
             frame.post { tellSize(hv, id, hv.width, hv.height) }
         }
         onChanged?.invoke()
@@ -375,16 +452,34 @@ class WidgetArea(
     // ------------------------------------------------------------ touch
 
     /** Returns the widget frame under a screen point, if any. */
+    /** A widget was dragged: remember where it was let go, on the full-screen layer. */
+    private fun dropAt(f: Frame) {
+        val layer = freeLayer ?: run { f.translationX = 0f; f.translationY = 0f; return }
+        val fl = IntArray(2); val ll = IntArray(2)
+        f.getLocationInWindow(fl); layer.getLocationInWindow(ll)
+        // getLocationInWindow includes the drag translation and the lift scale; undo the scale's offset.
+        val x = fl[0] - ll[0] + f.width * (f.scaleX - 1f) / 2f
+        val y = fl[1] - ll[1] + f.height * (f.scaleY - 1f) / 2f
+        val list = saved()
+        val item = list.firstOrNull { it.id == f.widgetId } ?: return
+        item.fx = (x * 1000f / layer.width).roundToInt().coerceIn(0, 1000)
+        item.fy = (y * 1000f / layer.height).roundToInt().coerceIn(0, 1000)
+        save(list)
+        rebuild()
+    }
+
     /** Finishes any resize in progress (e.g. when leaving the screen). */
     fun endResize() {
         for (i in 0 until stack.childCount) (stack.getChildAt(i) as? Frame)?.endResize()
+        freeFrames.forEach { (it as? Frame)?.endResize() }
     }
 
     private fun frameAt(rawX: Float, rawY: Float): Frame? {
-        if (stack.parent == null) return null
         val loc = IntArray(2)
-        for (i in 0 until stack.childCount) {
-            val f = stack.getChildAt(i) as? Frame ?: continue
+        val all = (0 until stack.childCount).map { stack.getChildAt(it) } + freeFrames
+        for (v in all) {
+            val f = v as? Frame ?: continue
+            if (f.parent == null || !f.isShown) continue
             f.getLocationOnScreen(loc)
             if (rawX >= loc[0] && rawX <= loc[0] + f.width && rawY >= loc[1] && rawY <= loc[1] + f.height) return f
         }
@@ -400,6 +495,7 @@ class WidgetArea(
         val label = mgr.getAppWidgetInfo(id)?.loadLabel(act.packageManager) ?: "Widget"
         val top = (prefs.getString(KEY_PLACE, "top") ?: "top") == "top"
         val items = mutableListOf("Resize", "Quick sizes…", "Frame…", "Colours…")
+        if (list[pos].fx >= 0) items.add("Put back in line with the others")
         if (pos > 0) items.add("Move earlier")
         if (pos < list.size - 1) items.add("Move later")
         if (content != null) items.add(if (top) "Show widgets above the docks" else "Show widgets under the clock")
@@ -410,6 +506,7 @@ class WidgetArea(
             .setItems(items.toTypedArray()) { _, which ->
                 when (items[which]) {
                     "Resize" -> frameFor(id)?.startResize()
+                    "Put back in line with the others" -> { list[pos].fx = -1; list[pos].fy = -1; save(list); rebuild() }
                     "Quick sizes…" -> sizeDialog(id)
                     "Frame…" -> frameDialog(id)
                     "Colours…" -> tintDialog(id)
@@ -429,7 +526,8 @@ class WidgetArea(
     }
 
     private fun frameStyle(item: Item): String =
-        GoldFrames.normalise(if (item.frame == "default") Look.s(prefs, "widget_frame") else item.frame)
+        if (item.tint == "power") "none" // the gold button stands on its own
+        else GoldFrames.normalise(if (item.frame == "default") Look.s(prefs, "widget_frame") else item.frame)
 
     private fun frameDialog(id: Int) {
         val list = saved()
@@ -448,6 +546,7 @@ class WidgetArea(
 
     private fun frameFor(id: Int): Frame? {
         for (i in 0 until stack.childCount) (stack.getChildAt(i) as? Frame)?.let { if (it.widgetId == id) return it }
+        freeFrames.forEach { (it as? Frame)?.let { f -> if (f.widgetId == id) return f } }
         return null
     }
 
@@ -590,5 +689,89 @@ class WidgetArea(
     fun addByComponent(cn: ComponentName) {
         val info = mgr.installedProviders.firstOrNull { it.provider == cn } ?: return pick()
         add(info)
+    }
+}
+
+/**
+ * Shows another app's on/off widget (e.g. Proton VPN's Connect) as Fogtone's gold power button.
+ * The app's widget is still there underneath, invisible; a tap presses its real button, so the app
+ * does the connecting itself without opening.
+ */
+class PowerSkin(ctx: Context, private val prefs: SharedPreferences, private val hv: AppWidgetHostView) : View(ctx) {
+    companion object {
+        private val live = java.util.Collections.newSetFromMap(java.util.WeakHashMap<PowerSkin, Boolean>())
+        /** Redraw every gold button (the VPN went on or off). */
+        fun refreshAll() = live.toList().forEach { it.post { it.invalidate() } }
+    }
+
+    private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.FILTER_BITMAP_FLAG)
+    private val text = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        textAlign = android.graphics.Paint.Align.CENTER
+        isFakeBoldText = true
+        letterSpacing = 0.14f
+        setShadowLayer(6f, 0f, 1f, 0xCC000000.toInt())
+    }
+    private var cache: android.graphics.Bitmap? = null
+    private var cacheOn: Boolean? = null
+
+    init {
+        isClickable = true
+        contentDescription = "VPN on or off"
+        setOnClickListener {
+            performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+            pressRealButton()
+            for (d in longArrayOf(1200, 3500, 7000)) postDelayed({ invalidate(); Vpn.refresh(context.applicationContext) }, d)
+        }
+    }
+
+    override fun onAttachedToWindow() { super.onAttachedToWindow(); live.add(this) }
+    override fun onDetachedFromWindow() { live.remove(this); super.onDetachedFromWindow() }
+
+    /** Finds the app's connect / disconnect button inside its widget and clicks it. */
+    private fun pressRealButton() {
+        val found = ArrayList<Pair<View, Int>>()
+        fun textOf(v: View): String {
+            val sb = StringBuilder()
+            fun walk(x: View) {
+                if (x is TextView) sb.append(x.text).append(' ')
+                x.contentDescription?.let { sb.append(it).append(' ') }
+                if (x is ViewGroup) for (i in 0 until x.childCount) walk(x.getChildAt(i))
+            }
+            walk(v)
+            return sb.toString().lowercase()
+        }
+        fun scan(v: View, depth: Int) {
+            if (v !== hv && v.isClickable && v.hasOnClickListeners()) {
+                val t = textOf(v)
+                val score = when {
+                    t.contains("disconnect") || t.contains("connect") -> 100
+                    t.contains("quick") || t.contains("on") || t.contains("off") -> 50
+                    else -> 10
+                } + depth // deeper = more specific button
+                found.add(v to score)
+            }
+            if (v is ViewGroup) for (i in 0 until v.childCount) scan(v.getChildAt(i), depth + 1)
+        }
+        scan(hv, 0)
+        val target = found.maxByOrNull { it.second }?.first
+        if (target != null) target.performClick() else hv.performClick()
+    }
+
+    override fun onDraw(c: android.graphics.Canvas) {
+        val on = Vpn.isOn(context)
+        if (cache == null || cacheOn != on) {
+            cache = Vpn.button(context, on, Look.s(prefs, "icon_finish"))
+            cacheOn = on
+        }
+        val b = cache ?: return
+        val d = resources.displayMetrics.density
+        val labelH = 16f * d
+        val side = kotlin.math.min(width.toFloat(), height - labelH)
+        if (side <= 0) return
+        val left = (width - side) / 2f
+        c.drawBitmap(b, null, android.graphics.RectF(left, 0f, left + side, side), paint)
+        text.textSize = 10f * d
+        text.color = if (on) 0xFFF7E3A8.toInt() else 0xB3E9C46A.toInt()
+        c.drawText(if (on) "VPN ON" else "VPN OFF", width / 2f, side + labelH - 3f * d, text)
     }
 }

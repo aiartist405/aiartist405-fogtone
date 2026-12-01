@@ -160,6 +160,7 @@ class WidgetScreens(
                 p.hint.visibility = if (p.area.count == 0) View.VISIBLE else View.GONE
                 onListChanged?.invoke()
             }
+            p.area.freeLayer = p.root
             p.area.rebuild()
             pages.add(p)
         }

@@ -44,6 +44,7 @@ object Vpn {
     }
 
     fun refresh(ctx: Context) {
+        PowerSkin.refreshAll()
         val m = AppWidgetManager.getInstance(ctx)
         val ids = m.getAppWidgetIds(ComponentName(ctx, VpnWidget::class.java))
         if (ids.isNotEmpty()) VpnWidget.update(ctx, m, ids)
