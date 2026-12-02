@@ -1407,6 +1407,8 @@ class HomeActivity : Activity() {
         pager.onScrollPos = { pos ->
             bgNews.alpha = (1f - pos).coerceIn(0f, 1f)
             bgApps.alpha = (pos - 1f).coerceIn(0f, 1f)
+            // No page dots on the Asda shop (they'd sit over its trolley button).
+            pageDots.visibility = if (pos > 2.4f) View.INVISIBLE else View.VISIBLE
             if (::appsLayer.isInitialized) appsLayer.translationX = -(pos - 1f) * root.width
             if (::widgetScreens.isInitialized && widgetScreens.isOpen) {
                 // Swiping sideways from a widget screen: it slides away like home would.

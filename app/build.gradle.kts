@@ -11,8 +11,8 @@ android {
         applicationId = "com.fogtone.launcher"
         minSdk = 26
         targetSdk = 35
-        versionCode = 30
-        versionName = "1.30"
+        versionCode = 31
+        versionName = "1.31"
     }
 
     signingConfigs {
