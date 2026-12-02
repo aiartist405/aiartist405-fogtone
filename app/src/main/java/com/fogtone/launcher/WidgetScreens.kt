@@ -40,7 +40,9 @@ class WidgetScreens(
     private val act: HomeActivity,
     private val prefs: SharedPreferences,
     private val host: AppWidgetHost,
-    private val pager: PagerLayout
+    private val pager: PagerLayout,
+    /** The corner screen: one screen that slides in diagonally from the top right of home. */
+    val corner: Boolean = false
 ) : FrameLayout(act) {
 
     companion object {
@@ -94,10 +96,12 @@ class WidgetScreens(
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).roundToInt()
     private val h: Int get() = if (height > 0) height else resources.displayMetrics.heightPixels
+    private val w: Int get() = if (width > 0) width else resources.displayMetrics.widthPixels
 
     // ------------------------------------------------------------ saved list
 
     private fun ids(): MutableList<String> {
+        if (corner) return mutableListOf("corner")
         val l = (prefs.getString("wscreens", "") ?: "").split(",").filter { it.isNotBlank() }.toMutableList()
         if (l.isEmpty()) {
             l.add("1")
@@ -109,6 +113,7 @@ class WidgetScreens(
     private fun saveIds(l: List<String>) = prefs.edit().putString("wscreens", l.joinToString(",")).apply()
 
     fun name(id: String): String {
+        if (corner) return prefs.getString("wscr_name_$id", null) ?: "Corner screen"
         val i = ids().indexOf(id)
         return prefs.getString("wscr_name_$id", null) ?: if (i <= 0) "Screen 1" else "Screen ${i + 1}"
     }
@@ -239,7 +244,12 @@ class WidgetScreens(
         offset = o.coerceIn(0f, pages.size * h.toFloat())
         visibility = if (offset > 0.5f) View.VISIBLE else View.GONE
         pages.forEachIndexed { i, p ->
-            p.root.translationY = (i + 1) * h - offset
+            if (corner) {
+                // Comes in from the top right, heading to the bottom left.
+                val k = 1f - offset / h
+                p.root.translationY = -k * h
+                p.root.translationX = k * w
+            } else p.root.translationY = (i + 1) * h - offset
             // Fades in as you swipe towards it; hidden once the screen above has fully faded in.
             val a = ((offset - i * h) / h).coerceIn(0f, 1f)
             val above = if (i + 1 < pages.size) ((offset - (i + 1) * h) / h).coerceIn(0f, 1f) else 0f
@@ -306,6 +316,12 @@ class WidgetScreens(
 
     fun openFirst() = animateTo(1)
 
+    /** Corner screen: v = finger speed in the opening direction (px/s). */
+    fun releaseOpen(v: Float) {
+        val cur = offset / h
+        animateTo(when { v > 800f -> 1; v < -800f -> 0; else -> cur.roundToInt() })
+    }
+
     fun close(animate: Boolean = true) {
         if (animate) animateTo(0) else { anim?.cancel(); setOffset(0f) }
     }
@@ -323,7 +339,7 @@ class WidgetScreens(
 
     // ------------------------------------------------------------ touch
 
-    private enum class Mode { NONE, VERT, HORZ }
+    private enum class Mode { NONE, VERT, HORZ, SHADE }
     private var mode = Mode.NONE
     private var downX = 0f
     private var downY = 0f
@@ -375,6 +391,21 @@ class WidgetScreens(
     private fun detect(ev: MotionEvent): Boolean {
         val dx = ev.x - downX
         val dy = ev.y - downY
+        if (corner && abs(dy) > slop * 1.5f && abs(dy) > abs(dx)) {
+            val sc = currentPage()?.scroll
+            if (dy < 0 && (sc == null || !sc.canScrollVertically(1))) {
+                // Swipe up: back to home.
+                mode = Mode.VERT; anim?.cancel(); dragStart = offset; downY = ev.y
+                return true
+            }
+            if (dy > 0 && (sc == null || !sc.canScrollVertically(-1))) {
+                // Swipe down: the phone's quick menu, as on home.
+                mode = Mode.SHADE
+                act.pullDownShade()
+                return true
+            }
+            return false
+        }
         if (abs(dy) > slop * 1.5f && abs(dy) > abs(dx)) {
             val sc = currentPage()?.scroll
             if (sc == null || (dy < 0 && !sc.canScrollVertically(1)) || (dy > 0 && !sc.canScrollVertically(-1))) {
@@ -410,18 +441,18 @@ class WidgetScreens(
             MotionEvent.ACTION_MOVE -> {
                 if (mode == Mode.NONE) detect(ev)
                 when (mode) {
-                    Mode.VERT -> setOffset(dragStart - (ev.y - downY))
+                    Mode.VERT -> setOffset(if (corner) dragStart + (ev.y - downY) * 1.2f else dragStart - (ev.y - downY))
                     Mode.HORZ -> { pager.dragBy(lastX - ev.x); lastX = ev.x }
-                    Mode.NONE -> {}
+                    Mode.NONE, Mode.SHADE -> {}
                 }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 val vt = velocity
                 vt?.computeCurrentVelocity(1000)
                 when (mode) {
-                    Mode.VERT -> release(vt?.yVelocity ?: 0f)
+                    Mode.VERT -> if (corner) releaseOpen(-(vt?.yVelocity ?: 0f) * -1f) else release(vt?.yVelocity ?: 0f)
                     Mode.HORZ -> pager.release(vt?.xVelocity ?: 0f)
-                    Mode.NONE -> {}
+                    Mode.NONE, Mode.SHADE -> {}
                 }
                 mode = Mode.NONE
             }
@@ -431,6 +462,18 @@ class WidgetScreens(
 
     private fun quickMenu() {
         val p = currentPage() ?: return
+        if (corner) {
+            act.dialog().setTitle(name(p.id))
+                .setItems(arrayOf("Add a widget", "Background…", "Darken the background…", "Rename…")) { _, w ->
+                    when (w) {
+                        0 -> p.area.pick()
+                        1 -> backgroundMenu(p.id)
+                        2 -> dimMenu(p.id)
+                        3 -> rename(p.id)
+                    }
+                }.show()
+            return
+        }
         val items = arrayOf("Add a widget", "Screen settings…", "Add a new screen")
         act.dialog().setTitle(name(p.id))
             .setItems(items) { _, w ->

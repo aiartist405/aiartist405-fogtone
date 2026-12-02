@@ -101,6 +101,8 @@ class HomeActivity : Activity() {
     private lateinit var appsLayer: FrameLayout
     private lateinit var appsButton: AppsButton
     private lateinit var widgetScreens: WidgetScreens
+    /** Swipe diagonally down-left on home to reach it; swipe up to come back. */
+    private lateinit var cornerScreen: WidgetScreens
     private lateinit var living: LivingWallpaper
     private var isResumedNow = false
     private var lastFrameSig: String? = null
@@ -235,6 +237,21 @@ class HomeActivity : Activity() {
         widgetScreens.onListChanged = { panel?.let { if (it.view.visibility == View.VISIBLE) it.refresh() } }
         root.addView(widgetScreens, root.indexOfChild(drawer), FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 
+        cornerScreen = WidgetScreens(this, prefs, widgetHost, pager, corner = true)
+        var cornerWasOpen = false
+        cornerScreen.onOffset = { off, h ->
+            // Home slides away to the bottom left as the corner screen comes in from the top right.
+            val k = (off / h).coerceIn(0f, 1f)
+            content.translationX = -k * root.width
+            content.translationY = k * h
+            appsLayer.translationY = k * h
+            pageDots.alpha = 1f - k
+            val open = off > h / 2f
+            if (open != cornerWasOpen) { cornerWasOpen = open; updateStatusBar() }
+            if (::living.isInitialized) { if (off >= h - 1 || !isResumedNow) living.stop() else living.start() }
+        }
+        root.addView(cornerScreen, root.indexOfChild(drawer), FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+
         // Touch ripple sits above the wallpaper, below the pages.
         rippleOverlay = RippleOverlay(this)
         root.addView(
@@ -287,6 +304,7 @@ class HomeActivity : Activity() {
         if (TrainTimes.hasWidgets(this)) TrainTimes.refresh(this)
         living.start()
         widgetScreens.setMotionAllowed(true)
+        cornerScreen.setMotionAllowed(true)
     }
 
     override fun onPause() {
@@ -294,6 +312,7 @@ class HomeActivity : Activity() {
         isResumedNow = false
         living.stop()
         widgetScreens.setMotionAllowed(false)
+        cornerScreen.setMotionAllowed(false)
         if (clockRegistered) {
             unregisterReceiver(clockReceiver)
             clockRegistered = false
@@ -321,7 +340,7 @@ class HomeActivity : Activity() {
         // Pressing Home while already home closes whatever is open.
         newsPage.closeReader(animate = false)
         if (drawerOpen) closeDrawer()
-        else widgetScreens.close()
+        else { widgetScreens.close(); cornerScreen.close() }
         if (panel?.view?.visibility == View.VISIBLE) closeCustomise()
         if (pager.current != 1) pager.setPage(1, true)
     }
@@ -334,6 +353,7 @@ class HomeActivity : Activity() {
             pager.current == 3 && asdaShop.handleBack() -> Unit
             drawerOpen -> closeDrawer()
             widgetScreens.handleBack() -> Unit
+            cornerScreen.handleBack() -> Unit
             panel?.view?.visibility == View.VISIBLE -> closeCustomise()
             pager.current != 1 -> pager.setPage(1, true)
         }
@@ -427,15 +447,17 @@ class HomeActivity : Activity() {
 
         appsButton.applyLook(titleFont)
         widgetScreens.applyLook(tone)
+        cornerScreen.applyLook(tone)
         // Frames depend on the chosen frame and metal finish: redraw widgets when either changes.
         val frameSig = str("widget_frame") + "|" + str("icon_finish") + "|" + int("frame_thick")
         if (frameSig != lastFrameSig) {
-            if (lastFrameSig != null) { widgets.rebuild(); widgetScreens.rebuildWidgets() }
+            if (lastFrameSig != null) { widgets.rebuild(); widgetScreens.rebuildWidgets(); cornerScreen.rebuildWidgets() }
             lastFrameSig = frameSig
         }
         if (::living.isInitialized && isResumedNow) {
             living.start()
             widgetScreens.updateMotion()
+            cornerScreen.updateMotion()
         }
 
         // Label + dock placement
@@ -610,6 +632,7 @@ class HomeActivity : Activity() {
         )
         drawer.setPadding(dp(16), insetTop + dp(12), dp(16), maxOf(insetBottom, insetIme))
         widgetScreens.setInsets(insetTop, insetBottom)
+        if (::cornerScreen.isInitialized) cornerScreen.setInsets(insetTop, insetBottom)
         appsButton.place()
         newsPage.setInsets(insetTop, insetBottom)
         sectionsPage.setInsets(insetTop, insetBottom)
@@ -763,6 +786,7 @@ class HomeActivity : Activity() {
                 }
                 living.invalidateMask()
                 widgetScreens.setHomeWallpaper(bmp)
+                cornerScreen.setHomeWallpaper(bmp)
                 bgNews.setImageBitmap(news ?: bmp)
                 bgApps.setImageBitmap(appsBg ?: bmp)
             }
@@ -795,7 +819,7 @@ class HomeActivity : Activity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if ((listOf(widgets) + widgetScreens.areas).any { it.onResult(requestCode, resultCode, data) }) return
+        if ((listOf(widgets) + widgetScreens.areas + cornerScreen.areas).any { it.onResult(requestCode, resultCode, data) }) return
         if (requestCode == REQ_LOCK && resultCode == RESULT_OK) {
             val uri = data?.data ?: return
             val (w, h) = screenSize()
@@ -1323,6 +1347,7 @@ class HomeActivity : Activity() {
             override fun onFling(e1: MotionEvent?, e2: MotionEvent, velocityX: Float, velocityY: Float): Boolean {
                 val start = e1 ?: return false
                 if (widgets.isOnWidget(start.rawX, start.rawY)) return false
+                if (cornerDrag) return true
                 val dy = e2.y - start.y
                 if (abs(velocityY) < abs(velocityX)) return false
                 if (dy < -dp(60)) {
@@ -1357,6 +1382,7 @@ class HomeActivity : Activity() {
     private var hdY = 0f
     private var hdOnWidget = false
     private var hdVelocity: VelocityTracker? = null
+    private var cornerDrag = false
 
     private fun homeSwipe(ev: MotionEvent) {
         if (str("swipe_up") == "apps") return
@@ -1372,6 +1398,20 @@ class HomeActivity : Activity() {
             MotionEvent.ACTION_MOVE -> {
                 vt.addMovement(ev)
                 val dy = ev.y - hdY
+                val dx = ev.x - hdX
+                val slopD = ViewConfiguration.get(this).scaledTouchSlop * 1.5f
+                // Diagonal: down and to the left together → the corner screen.
+                if (!homeDrag && !cornerDrag && !hdOnWidget && dy > slopD && -dx > slopD && -dx >= dy * 0.6f && -dx <= dy * 1.25f) {
+                    cornerDrag = true
+                    pager.blockHorizontal = true
+                    hdX = ev.x; hdY = ev.y
+                    cornerScreen.beginDrag()
+                }
+                if (cornerDrag) {
+                    // Progress along the diagonal.
+                    cornerScreen.dragTo(((ev.y - hdY) + (hdX - ev.x)) * 0.9f)
+                    return
+                }
                 if (!homeDrag && !hdOnWidget && dy < -ViewConfiguration.get(this).scaledTouchSlop * 1.5f && abs(dy) > abs(ev.x - hdX)) {
                     homeDrag = true
                     pager.blockHorizontal = true
@@ -1386,9 +1426,13 @@ class HomeActivity : Activity() {
                     vt.computeCurrentVelocity(1000)
                     widgetScreens.release(if (ev.actionMasked == MotionEvent.ACTION_UP) vt.yVelocity else 0f)
                 }
+                if (cornerDrag) {
+                    vt.computeCurrentVelocity(1000)
+                    cornerScreen.releaseOpen(if (ev.actionMasked == MotionEvent.ACTION_UP) (vt.yVelocity - vt.xVelocity) / 2f else 0f)
+                }
                 pager.blockHorizontal = false
                 // Let the fling check above see that this was a drag, then clear it.
-                ui.post { homeDrag = false }
+                ui.post { homeDrag = false; cornerDrag = false }
             }
         }
     }
@@ -1410,6 +1454,11 @@ class HomeActivity : Activity() {
             // No page dots on the Asda shop (they'd sit over its trolley button).
             pageDots.visibility = if (pos > 2.4f) View.INVISIBLE else View.VISIBLE
             if (::appsLayer.isInitialized) appsLayer.translationX = -(pos - 1f) * root.width
+            if (::cornerScreen.isInitialized && cornerScreen.isOpen) {
+                // Swiping sideways from the corner screen: it slides away like home would.
+                cornerScreen.translationX = -(pos - 1f) * root.width
+                if (abs(pos - 1f) > 0.995f) cornerScreen.close(animate = false)
+            }
             if (::widgetScreens.isInitialized && widgetScreens.isOpen) {
                 // Swiping sideways from a widget screen: it slides away like home would.
                 widgetScreens.translationX = -(pos - 1f) * root.width
@@ -1437,7 +1486,8 @@ class HomeActivity : Activity() {
 
     private fun updateStatusBar() {
         val onHome = !::pager.isInitialized || pager.current == 1
-        val screensOpen = ::widgetScreens.isInitialized && widgetScreens.offset > root.height / 2f
+        val screensOpen = (::widgetScreens.isInitialized && widgetScreens.offset > root.height / 2f) ||
+            (::cornerScreen.isInitialized && cornerScreen.offset > root.height / 2f)
         // Status bar icons: dark on today's news and my apps, white on the widget screens and the app list,
         // and on home they follow the wallpaper style.
         val onShop = ::pager.isInitialized && pager.current == 3
@@ -1457,6 +1507,8 @@ class HomeActivity : Activity() {
             pager.performHapticFeedback(c)
         }
     }
+
+    fun pullDownShade() = expandNotifications()
 
     private fun expandNotifications() {
         try {
