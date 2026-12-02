@@ -26,7 +26,7 @@ class CustomisePanel(
         private const val GOLD = 0xFFF3D4A4.toInt()
         private const val CREAM = 0xFFF3E6CF.toInt()
         private const val DIM = 0x99F3E6CF.toInt()
-        private val TABS = listOf("Presets", "Date", "Day", "Month", "Time", "Layout", "Dock", "Dock 2", "Screens", "Lock screen", "Motion", "All apps", "Icons", "My apps", "Wallpaper")
+        private val TABS = listOf("Presets", "Date", "Day", "Month", "Time", "Layout", "Dock", "Dock 2", "Screens", "Lock screen", "Gold buttons", "Motion", "All apps", "Icons", "My apps", "Wallpaper")
         private const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
         private const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
     }
@@ -236,6 +236,32 @@ class CustomisePanel(
                 note(if (LivingWallpaper.SUPPORTED)
                     "Fogtone looks at your photo and only moves the sky, the leaves and the gold, so people stay still. It pauses when the screen is off. Works on the home screen and widget screens."
                 else "The moving wallpaper needs Android 13 or newer, so only the widget glint works on this phone.")
+            }
+            "Gold buttons" -> {
+                val on = GoldNavService.isEnabled(act)
+                note(if (on) "Gold Back, Home and Recents buttons are on, over every app."
+                else "Swap the phone's grey Back, Home and Recents buttons for brushed-gold ones, over every app.")
+                if (!on) {
+                    action("1. Turn on Fogtone gold buttons") {
+                        try { act.startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) } catch (_: Exception) {}
+                    }
+                    note("In the list, tap Fogtone gold buttons and switch it on. If Android says it's a restricted setting: open Settings → Apps → Fogtone → ⋮ (top right) → Allow restricted settings, then try again.")
+                }
+                action("2. Hide the phone's own buttons (gesture navigation)") {
+                    try { act.startActivity(android.content.Intent("android.settings.GESTURE_SETTINGS")) } catch (_: Exception) {
+                        try { act.startActivity(android.content.Intent(android.provider.Settings.ACTION_SETTINGS)) } catch (_: Exception) {}
+                    }
+                }
+                note("Choose System navigation → Gesture navigation. The grey buttons disappear and only the gold ones show.")
+                toggle("Show the gold buttons", "gnav_show")
+                slider("Strip darkness (0 = fully see-through)", "gnav_bg", 0, 100, suffix = "%")
+                slider("Button size", "gnav_size", 14, 36, suffix = "dp")
+                slider("Bar height", "gnav_height", 36, 72, suffix = "dp")
+                slider("How far apart", "gnav_spread", 30, 100, suffix = "%")
+                slider("Raise the buttons", "gnav_lift", 0, 40, suffix = "dp")
+                toggle("Gold glow", "gnav_glow")
+                toggle("Step aside when the keyboard is open", "gnav_kb_hide")
+                note("The strip lets taps through to the app underneath: only the three buttons take taps. Hold Home for your assistant. The gold follows your icon finish (Icons tab).")
             }
             "All apps" -> {
                 toggle("Show the all apps button", "apps_btn_show")

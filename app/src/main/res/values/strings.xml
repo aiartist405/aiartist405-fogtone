@@ -19,4 +19,6 @@
     <string name="w_trains_desc">The next two live trains each way</string>
     <string name="w_shop_asda_label">Shopping · Asda (white &amp; gold)</string>
     <string name="w_shop_asda_desc">Search Asda and open your trolley in the Asda app</string>
+    <string name="gnav_label">Fogtone gold buttons</string>
+    <string name="gnav_desc">Draws Fogtone\'s brushed-gold Back, Home and Recents buttons over every app. It only presses those three buttons for you; it doesn\'t read what\'s on your screen.</string>
 </resources>
