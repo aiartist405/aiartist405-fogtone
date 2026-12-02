@@ -514,7 +514,7 @@ class SectionsPage(
     private fun appMenu(index: Int, e: AppEntry) {
         val s = sections[index]
         val others = sections.filterIndexed { i, _ -> i != index }
-        val items = mutableListOf("Remove from ${s.name}")
+        val items = mutableListOf("Add to a screen…", "Remove from ${s.name}")
         if (others.isNotEmpty()) items.add("Move to another section")
         items.add("Change icon")
         items.add("App info")
@@ -532,6 +532,7 @@ class SectionsPage(
                             }.show()
                     }
                     "App info" -> act.appInfo(e)
+                    "Add to a screen…" -> act.addToScreenDialog(e)
                     "Change icon" -> act.iconStyleDialog(e)
                     else -> {
                         s.apps.remove(e.key)

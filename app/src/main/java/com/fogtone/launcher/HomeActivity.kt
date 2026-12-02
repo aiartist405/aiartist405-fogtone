@@ -103,6 +103,7 @@ class HomeActivity : Activity() {
     private lateinit var widgetScreens: WidgetScreens
     /** Swipe diagonally down-left on home to reach it; swipe up to come back. */
     private lateinit var cornerScreen: WidgetScreens
+    private lateinit var homeIcons: ScreenIcons
     private lateinit var living: LivingWallpaper
     private var isResumedNow = false
     private var lastFrameSig: String? = null
@@ -216,6 +217,8 @@ class HomeActivity : Activity() {
         appsButton = AppsButton(this, prefs) { openDrawer() }
         appsButton.autoSpot = { dockSpot() }
         appsLayer.addView(appsButton)
+        homeIcons = ScreenIcons(this, prefs, "home")
+        appsLayer.addView(homeIcons, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         // Widgets you drag to your own spot on home live on this full-screen layer (it slides with home).
         widgets.freeLayer = appsLayer
         widgets.rebuild()
@@ -950,6 +953,7 @@ class HomeActivity : Activity() {
                 layoutBottom()
                 filter(search.text.toString())
                 sectionsPage.setApps(list)
+                renderAllIcons()
             }
         }
     }
@@ -1226,11 +1230,12 @@ class HomeActivity : Activity() {
     private fun appOptions(e: AppEntry) {
         if (e.isShortcut) {
             dialog().setTitle(e.label)
-                .setItems(arrayOf("Add to dock", "Change icon", "Remove")) { _, which ->
+                .setItems(arrayOf("Add to a screen…", "Add to dock", "Change icon", "Remove")) { _, which ->
                     when (which) {
-                        0 -> chooseSlotFor(e)
-                        1 -> iconStyleDialog(e)
-                        2 -> io.execute {
+                        0 -> addToScreenDialog(e)
+                        1 -> chooseSlotFor(e)
+                        2 -> iconStyleDialog(e)
+                        3 -> io.execute {
                             repo.removeShortcut(e)
                             ui.post { reloadApps() }
                         }
@@ -1239,14 +1244,237 @@ class HomeActivity : Activity() {
             return
         }
         dialog().setTitle(e.label)
-            .setItems(arrayOf("Add to dock", "Change icon", "App info", "Uninstall")) { _, which ->
+            .setItems(arrayOf("Add to a screen…", "Add to dock", "Change icon", "App info", "Uninstall")) { _, which ->
                 when (which) {
-                    0 -> chooseSlotFor(e)
-                    1 -> iconStyleDialog(e)
-                    2 -> appInfo(e)
-                    3 -> safeStart(Intent(Intent.ACTION_DELETE, Uri.fromParts("package", e.component.packageName, null)))
+                    0 -> addToScreenDialog(e)
+                    1 -> chooseSlotFor(e)
+                    2 -> iconStyleDialog(e)
+                    3 -> appInfo(e)
+                    4 -> safeStart(Intent(Intent.ACTION_DELETE, Uri.fromParts("package", e.component.packageName, null)))
                 }
             }.show()
+    }
+
+    // ---------------------------------------------------------------- app icons on screens
+
+    fun homeIconPx(): Int = iconPx
+    fun appByKey(key: String): AppEntry? = apps.firstOrNull { it.key == key }
+
+    private fun allIconLayers(): List<ScreenIcons> =
+        listOf(homeIcons) + widgetScreens.iconLayers + cornerScreen.iconLayers
+
+    private fun renderAllIcons() = allIconLayers().forEach { it.render() }
+
+    /** Pick a screen (home, each widget screen, the corner screen) and put the app's icon there. */
+    fun addToScreenDialog(e: AppEntry) {
+        val names = mutableListOf("Home")
+        val layers = mutableListOf<() -> Unit>({ addIconTo(homeIcons, e) { goHomeScreen() } })
+        widgetScreens.list().forEachIndexed { i, (_, name) ->
+            names += name
+            layers += { widgetScreens.iconsAt(i)?.let { l -> addIconTo(l, e) { goHomeScreen(); widgetScreens.showIndex(i) } } }
+        }
+        names += cornerScreen.name("corner")
+        layers += { cornerScreen.iconsAt(0)?.let { l -> addIconTo(l, e) { goHomeScreen(); cornerScreen.openFirst() } } }
+        dialog().setTitle("Put ${e.label} on…")
+            .setItems(names.toTypedArray()) { _, w -> layers[w]() }
+            .show()
+    }
+
+    private fun addIconTo(layer: ScreenIcons, e: AppEntry, show: () -> Unit) {
+        val (x, y) = layer.freeSpot()
+        layer.add(e.key, x, y)
+        show()
+        toast("Hold the icon to move it. Push it to the top or bottom edge to take it to another screen.")
+    }
+
+    private fun goHomeScreen() {
+        if (drawerOpen) closeDrawer(animate = false)
+        if (panel?.view?.visibility == View.VISIBLE) closeCustomise()
+        widgetScreens.close(animate = false)
+        cornerScreen.close(animate = false)
+        if (pager.current != 1) pager.setPage(1, false)
+    }
+
+    /** The icon layer of the screen on show right now (null on news, my apps, Asda or with a panel open). */
+    private fun visibleIconLayer(): ScreenIcons? {
+        if (!::homeIcons.isInitialized || pager.current != 1 || drawerOpen) return null
+        if (panel?.view?.visibility == View.VISIBLE) return null
+        return when {
+            cornerScreen.isOpen -> cornerScreen.currentIcons()
+            widgetScreens.isOpen -> widgetScreens.currentIcons()
+            else -> homeIcons
+        }
+    }
+
+    // Touch state for icons: every touch passes through here first.
+    private var icLayer: ScreenIcons? = null
+    private var icIndex = -1
+    private var icDown: MotionEvent? = null
+    private var icPass = false
+    private var icDrag = false
+    private var icMoved = false
+    private var icGhost: ImageView? = null
+    private var icGrabX = 0f
+    private var icGrabY = 0f
+    private var icEdge = 0
+    private var icEdgeSince = 0L
+    private var icLastSwitch = 0L
+    private val icLong = Runnable { startIconDrag() }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (icDrag) { iconDragTouch(ev); return true }
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                clearIconTouch()
+                val l = visibleIconLayer()
+                val i = l?.iconAt(ev.rawX, ev.rawY) ?: -1
+                if (l != null && i >= 0) {
+                    icLayer = l; icIndex = i; icDown = MotionEvent.obtain(ev); icPass = false
+                    l.viewAt(i)?.animate()?.scaleX(0.92f)?.scaleY(0.92f)?.setDuration(90)?.start()
+                    ui.postDelayed(icLong, ViewConfiguration.getLongPressTimeout().toLong())
+                    return true // held back until we know if it's a tap, a hold or a swipe
+                }
+            }
+        }
+        val l = icLayer
+        if (l != null && !icPass) {
+            val d = icDown!!
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_MOVE -> {
+                    if (Math.hypot((ev.rawX - d.rawX).toDouble(), (ev.rawY - d.rawY).toDouble()) > ViewConfiguration.get(this).scaledTouchSlop) {
+                        // It's a swipe: hand it on as if the icon weren't there.
+                        ui.removeCallbacks(icLong)
+                        l.viewAt(icIndex)?.animate()?.scaleX(1f)?.scaleY(1f)?.setDuration(90)?.start()
+                        icPass = true
+                        super.dispatchTouchEvent(d)
+                        return super.dispatchTouchEvent(ev)
+                    }
+                    return true
+                }
+                MotionEvent.ACTION_UP -> {
+                    ui.removeCallbacks(icLong)
+                    val v = l.viewAt(icIndex)
+                    v?.animate()?.scaleX(1f)?.scaleY(1f)?.setDuration(90)?.start()
+                    l.spots.getOrNull(icIndex)?.let { s -> appByKey(s.key)?.let { launch(it, v) } }
+                    clearIconTouch()
+                    return true
+                }
+                MotionEvent.ACTION_CANCEL -> { l.viewAt(icIndex)?.animate()?.scaleX(1f)?.scaleY(1f)?.start(); clearIconTouch(); return true }
+            }
+        }
+        val r = super.dispatchTouchEvent(ev)
+        if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) clearIconTouch()
+        return r
+    }
+
+    private fun clearIconTouch() {
+        ui.removeCallbacks(icLong)
+        icDown?.recycle(); icDown = null
+        icLayer = null; icIndex = -1; icPass = false
+    }
+
+    private fun startIconDrag() {
+        val l = icLayer ?: return
+        val v = l.viewAt(icIndex) ?: return
+        val d = icDown ?: return
+        root.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        icDrag = true; icMoved = false; icEdge = 0
+        pager.blockHorizontal = true
+        val at = IntArray(2); v.getLocationOnScreen(at)
+        val rt = IntArray(2); root.getLocationOnScreen(rt)
+        icGrabX = d.rawX - at[0]; icGrabY = d.rawY - at[1]
+        val g = ImageView(this).apply {
+            setImageDrawable(v.drawable)
+            elevation = dp(14).toFloat()
+            translationX = (at[0] - rt[0]).toFloat(); translationY = (at[1] - rt[1]).toFloat()
+        }
+        root.addView(g, FrameLayout.LayoutParams(v.width, v.height))
+        g.animate().scaleX(1.18f).scaleY(1.18f).setDuration(140).start()
+        icGhost = g
+        v.visibility = View.INVISIBLE
+    }
+
+    private fun iconDragTouch(ev: MotionEvent) {
+        val g = icGhost ?: return
+        val d = icDown
+        val rt = IntArray(2); root.getLocationOnScreen(rt)
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_MOVE -> {
+                if (d != null && Math.hypot((ev.rawX - d.rawX).toDouble(), (ev.rawY - d.rawY).toDouble()) > dp(12)) icMoved = true
+                g.translationX = ev.rawX - icGrabX - rt[0]
+                g.translationY = ev.rawY - icGrabY - rt[1]
+                edgeCheck(ev.rawX, ev.rawY)
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> dropIcon(ev.rawX, ev.rawY)
+        }
+    }
+
+    /** Hold an icon at the top or bottom edge to carry it to the next screen that way. */
+    private fun edgeCheck(rx: Float, ry: Float) {
+        val h = root.height
+        val edge = when {
+            ry < insetTop + dp(56) -> -1           // top
+            ry > h - insetBottom - dp(72) -> 1     // bottom
+            else -> 0
+        }
+        val now = android.os.SystemClock.uptimeMillis()
+        if (edge != icEdge) { icEdge = edge; icEdgeSince = now; return }
+        if (edge == 0 || now - icEdgeSince < 450 || now - icLastSwitch < 900) return
+        icLastSwitch = now; icEdgeSince = now
+        val cornerZone = rx > root.width * 0.7f
+        when {
+            cornerScreen.isOpen -> if (edge == 1) cornerScreen.close() else return
+            widgetScreens.isOpen -> {
+                val i = widgetScreens.currentIndex()
+                if (edge == -1) { if (i + 1 < widgetScreens.pageCount) widgetScreens.showIndex(i + 1) else return }
+                else { if (i > 0) widgetScreens.showIndex(i - 1) else widgetScreens.close() }
+            }
+            else -> if (edge == -1) { if (cornerZone) cornerScreen.openFirst() else widgetScreens.openFirst() } else return
+        }
+        root.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+    }
+
+    private fun dropIcon(rx: Float, ry: Float) {
+        val from = icLayer
+        val idx = icIndex
+        val g = icGhost
+        icDrag = false
+        pager.blockHorizontal = false
+        icGhost = null
+        if (from == null || g == null) { g?.let { root.removeView(it) }; clearIconTouch(); return }
+        val src = from.viewAt(idx)
+        if (!icMoved) {
+            // Held without moving: options for this icon.
+            root.removeView(g)
+            src?.visibility = View.VISIBLE; src?.scaleX = 1f; src?.scaleY = 1f
+            val key = from.spots.getOrNull(idx)?.key
+            clearIconTouch()
+            val e = key?.let { appByKey(it) }
+            dialog().setTitle(e?.label ?: "App")
+                .setItems(arrayOf("Remove from this screen", "App info")) { _, w ->
+                    when (w) {
+                        0 -> from.removeAt(idx)
+                        1 -> e?.let { appInfo(it) }
+                    }
+                }.show()
+            return
+        }
+        // Wait for any screen change to settle, then drop where the icon's centre is.
+        val cx = rx - icGrabX + g.width / 2f
+        val cy = ry - icGrabY + g.height / 2f
+        clearIconTouch()
+        root.postDelayed({
+            val target = visibleIconLayer() ?: from
+            val (x, y) = target.toSpot(cx, cy)
+            if (target === from) {
+                from.moveTo(idx, x, y)
+                src?.visibility = View.VISIBLE; src?.scaleX = 1f; src?.scaleY = 1f
+            } else {
+                val s = from.removeAt(idx)
+                if (s != null) target.add(s.key, x, y)
+            }
+            g.animate().alpha(0f).setDuration(120).withEndAction { root.removeView(g) }.start()
+        }, if (widgetScreens.isAnimating() || cornerScreen.isAnimating()) 320L else 0L)
     }
 
     private fun chooseSlotFor(e: AppEntry) {

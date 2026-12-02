@@ -67,6 +67,8 @@ class WidgetScreens(
         val hint = TextView(act)
         val dots = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER }
         val area = WidgetArea(act, prefs, host, "widgets_w_$id", null)
+        /** App icons placed anywhere on this screen. */
+        val icons = ScreenIcons(act, prefs, if (corner) "corner" else "w_$id")
     }
 
     private val pages = ArrayList<Page>()
@@ -167,6 +169,8 @@ class WidgetScreens(
             }
             p.area.freeLayer = p.root
             p.area.rebuild()
+            p.root.addView(p.icons, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+            p.icons.render()
             pages.add(p)
         }
         // All backgrounds first (lowest screen at the bottom), then the sliding content on top.
@@ -315,6 +319,16 @@ class WidgetScreens(
     }
 
     fun openFirst() = animateTo(1)
+
+    // ── app icons on these screens
+    val pageCount get() = pages.size
+    fun currentIndex(): Int = (offset / h).roundToInt() - 1
+    fun showIndex(i: Int) = animateTo(i + 1)
+    fun currentIcons(): ScreenIcons? = currentPage()?.icons
+    fun iconsAt(i: Int): ScreenIcons? = pages.getOrNull(i)?.icons
+    val iconLayers: List<ScreenIcons> get() = pages.map { it.icons }
+    fun renderIcons() = pages.forEach { it.icons.render() }
+    fun isAnimating() = anim?.isRunning == true
 
     /** Corner screen: v = finger speed in the opening direction (px/s). */
     fun releaseOpen(v: Float) {
