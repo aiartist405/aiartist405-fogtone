@@ -112,7 +112,8 @@ object GoldNavArt {
     /** Polygon with rounded corners (quadratic curves at each vertex). */
     private fun roundedPoly(path: Path, pts: FloatArray, r: Float) {
         val n = pts.size / 2
-        fun px(i: Int) = pts[(i % n) * 2]; fun py(i: Int) = pts[(i % n) * 2 + 1]
+        fun px(i: Int) = pts[(i % n) * 2]
+        fun py(i: Int) = pts[(i % n) * 2 + 1]
         for (i in 0 until n) {
             val x0 = px(i + n - 1); val y0 = py(i + n - 1)
             val x1 = px(i); val y1 = py(i)
