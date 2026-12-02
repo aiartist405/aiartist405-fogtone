@@ -1,71 +1,33 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/w_root"
     android:layout_width="match_parent"
-    android:layout_height="match_parent"
-    android:background="@drawable/w_card"
-    android:gravity="center_vertical"
-    android:orientation="horizontal"
-    android:padding="14dp">
-
-    <ImageView
-        android:layout_width="34dp"
-        android:layout_height="34dp"
-        android:src="@drawable/sym_train" />
+    android:layout_height="match_parent">
 
     <LinearLayout
-        android:layout_width="0dp"
-        android:layout_height="wrap_content"
-        android:layout_marginStart="12dp"
-        android:layout_weight="1"
-        android:orientation="vertical">
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:fontFamily="serif"
-            android:text="Leeds"
-            android:textColor="#F3D4A4"
-            android:textSize="22sp" />
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:maxLines="1"
-            android:text="Dewsbury → Leeds · anytime return"
-            android:textColor="#B3F3E6CF"
-            android:textSize="12sp" />
-    </LinearLayout>
-
-    <LinearLayout
+        android:id="@+id/w_book"
         android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:orientation="vertical">
+        android:layout_height="48dp"
+        android:layout_gravity="center"
+        android:background="@drawable/w_btn_gold"
+        android:gravity="center"
+        android:orientation="horizontal"
+        android:paddingStart="18dp"
+        android:paddingEnd="22dp">
+
+        <ImageView
+            android:layout_width="22dp"
+            android:layout_height="22dp"
+            android:src="@drawable/sym_train"
+            android:tint="#15120E" />
 
         <TextView
-            android:id="@+id/w_book"
-            android:layout_width="match_parent"
-            android:layout_height="34dp"
-            android:background="@drawable/w_btn_gold"
-            android:gravity="center"
-            android:paddingStart="14dp"
-            android:paddingEnd="14dp"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="10dp"
             android:text="Book in Uber"
             android:textColor="#15120E"
-            android:textSize="13sp"
+            android:textSize="16sp"
             android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/w_times"
-            android:layout_width="match_parent"
-            android:layout_height="28dp"
-            android:layout_marginTop="6dp"
-            android:background="@drawable/w_btn_ghost"
-            android:gravity="center"
-            android:paddingStart="14dp"
-            android:paddingEnd="14dp"
-            android:text="Train times"
-            android:textColor="#F3D4A4"
-            android:textSize="12sp" />
     </LinearLayout>
-</LinearLayout>
+</FrameLayout>

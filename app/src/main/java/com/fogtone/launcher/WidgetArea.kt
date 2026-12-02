@@ -56,6 +56,7 @@ class WidgetArea(
 
     /** Recolour another app's widget so it matches the theme (it's a filter over the whole widget). */
     private val TINTS = listOf("off" to "Original colours", "gold" to "Black & gold", "gold_bold" to "Black & gold, high contrast", "silver" to "Black & silver", "dim" to "Darker",
+        "card" to "Fogtone card (matches my widgets)",
         "power" to "Gold power button (for VPN and other on/off widgets)")
 
     private fun tintFilter(id: String): android.graphics.ColorMatrixColorFilter? {
@@ -81,6 +82,13 @@ class WidgetArea(
             "gold_bold" -> duo(gold[0], gold[1], gold[2], 1.75f, -0.28f)
             "silver" -> duo(0.95f, 0.96f, 0.98f, 1.2f, -0.05f)
             "dim" -> android.graphics.ColorMatrixColorFilter(android.graphics.ColorMatrix().apply { setScale(0.7f, 0.7f, 0.7f, 1f) })
+            // The widget's own black background turns see-through (dark = clear) so it sits on the Fogtone card.
+            "card" -> android.graphics.ColorMatrixColorFilter(floatArrayOf(
+                1f, 0f, 0f, 0f, 0f,
+                0f, 1f, 0f, 0f, 0f,
+                0f, 0f, 1f, 0f, 0f,
+                1.6f, 1.6f, 1.6f, 0f, -40f
+            ))
             else -> null
         }
     }
@@ -92,7 +100,8 @@ class WidgetArea(
         act.dialog().setTitle("Widget colours")
             .setSingleChoiceItems(TINTS.map { it.second }.toTypedArray(), TINTS.indexOfFirst { it.first == list[pos].tint }.coerceAtLeast(0)) { d, which ->
                 d.dismiss()
-                list[pos].tint = TINTS[which].first
+                // "orig" = you chose original colours on purpose (so the Claude widget's automatic card stays off).
+                list[pos].tint = TINTS[which].first.let { if (it == "off") "orig" else it }
                 save(list)
                 rebuild()
             }.show()
@@ -380,6 +389,9 @@ class WidgetArea(
             // Android adds default padding around widgets; remove it so frames sit tight on the widget.
             hv.setPadding(0, 0, 0, 0)
             val frame = Frame(act, id, hv)
+            // Claude's widget gets the Fogtone card look automatically.
+            val tint = if (item.tint == "off" && (info.provider.packageName.contains("claude", true) || info.provider.packageName.contains("anthropic", true) ||
+                    (try { info.loadLabel(act.packageManager) } catch (e: Exception) { "" }).contains("claude", true))) "card" else item.tint
             // The widget sits in a rounded window, inset to leave room for its gold frame (if any).
             val style = frameStyle(item)
             val thick = Look.i(prefs, "frame_thick").toFloat()
@@ -396,13 +408,18 @@ class WidgetArea(
                 }
             }
             window.addView(hv, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+            if (tint == "card") {
+                window.background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TL_BR, intArrayOf(0xF5161410.toInt(), 0xF50B0B0B.toInt())).apply {
+                    cornerRadius = dp(22).toFloat(); setStroke(dp(1), 0x55F3D58B)
+                }
+            }
             if (item.tint == "power") {
                 // Hide the app's own design and show the gold button; a tap presses the app's real button.
                 hv.alpha = 0f
                 window.clipToOutline = false
                 window.addView(PowerSkin(act, prefs, hv), FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
             } else {
-                tintFilter(item.tint)?.let { f -> hv.setLayerType(View.LAYER_TYPE_HARDWARE, android.graphics.Paint().apply { colorFilter = f }) }
+                tintFilter(tint)?.let { f -> hv.setLayerType(View.LAYER_TYPE_HARDWARE, android.graphics.Paint().apply { colorFilter = f }) }
                 window.addView(WidgetShine(act, prefs), FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
             }
             frame.addView(window, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT).apply {

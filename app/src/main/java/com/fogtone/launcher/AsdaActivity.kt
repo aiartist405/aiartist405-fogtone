@@ -106,12 +106,14 @@ class AsdaActivity : Activity() {
     .fg-gold{filter:invert(1) hue-rotate(180deg)!important;background:linear-gradient(135deg,#F6DC93,#E9C46A 55%,#C99A3F)!important;
       color:#14110A!important;border:0!important;border-radius:999px!important;font-weight:700!important;box-shadow:0 2px 10px rgba(233,196,106,.35)!important}
     .fg-gold *{color:#14110A!important;fill:#14110A!important;stroke:#14110A!important}
+    .fg-gold.fg-sq{border-radius:0 12px 12px 0!important;box-shadow:none!important}
     .fg-ghost{filter:invert(1) hue-rotate(180deg)!important;background:#16140F!important;color:#F3D58B!important;
       border:1px solid rgba(243,213,139,.55)!important;border-radius:999px!important}
     .fg-ghost *{color:#F3D58B!important;fill:#F3D58B!important}
     .fg-orig{filter:invert(1) hue-rotate(180deg)!important;background:#fff!important;border-radius:14px!important}
     .fg-orig img,.fg-orig picture,.fg-orig video,.fg-orig canvas,.fg-orig [style*="background-image"],.fg-orig .fg-gold,.fg-orig .fg-ghost{filter:none!important}
     .fg-orig .fg-orig{filter:none!important}
+    img.fg-logo,svg.fg-logo,.fg-logo{filter:brightness(0) saturate(100%) invert(83%) sepia(32%) saturate(720%) hue-rotate(354deg) brightness(97%) contrast(92%) invert(1) hue-rotate(180deg)!important}
     a,button,[role=button]{-webkit-tap-highlight-color:rgba(233,196,106,.25)}
   `;
   var s=document.createElement('style'); s.id='fogtone-skin'; s.textContent=css;
@@ -120,11 +122,24 @@ class AsdaActivity : Activity() {
   var ghost=/^(\s*(−|-|remove|view trolley|view all|see all|shop now|load more|show more))/i;
   function gild(){
     document.querySelectorAll('button,[role=button],a[class*=button],a[class*=btn],input[type=submit]').forEach(function(b){
-      if (b.__fg) return;
+      if (b.classList.contains('fg-gold')||b.classList.contains('fg-ghost')) return;
       var t=(b.innerText||b.value||b.getAttribute('aria-label')||'').trim();
       if (!t) return;
-      if (gold.test(t)) { b.classList.add('fg-gold'); b.__fg=1; }
-      else if (ghost.test(t)) { b.classList.add('fg-ghost'); b.__fg=1; }
+      if (gold.test(t)) b.classList.add('fg-gold');
+      else if (ghost.test(t)) b.classList.add('fg-ghost');
+    });
+    // The search button next to Asda's search box (icon only, no words): gold.
+    document.querySelectorAll('form').forEach(function(f){
+      if(!f.querySelector('input[type=search],input[name*=search i],input[placeholder*=search i],input[aria-label*=search i]')) return;
+      f.querySelectorAll('button,[type=submit],[role=button]').forEach(function(b){ if(!b.classList.contains('fg-gold')) b.classList.add('fg-gold','fg-sq'); });
+    });
+    // The ASDA logo in the header: gold.
+    document.querySelectorAll('header a img,header a svg,a[href="/"] img,a[href="/"] svg,a[href$="asda.com/"] svg,a[href$="asda.com/"] img,[class*=logo i] svg,[class*=logo i] img,img[alt*=asda i],svg[aria-label*=asda i]').forEach(function(l){
+      var r=l.getBoundingClientRect(); if(r.top>260||r.width<30||r.width>260) return;
+      var lab=((l.getAttribute('alt')||'')+(l.getAttribute('aria-label')||'')+(l.closest('a')?(l.closest('a').getAttribute('aria-label')||l.closest('a').getAttribute('href')||''):'')+(l.parentElement&&l.parentElement.className||'')).toString().toLowerCase();
+      if(!/asda|logo|home|^\/$/.test(lab) && !(l.closest('a')&&l.closest('a').getAttribute('href')=='/')) return;
+      if(l.closest('form')) return;
+      l.classList.add('fg-logo');
     });
   }
   // Products keep Asda's original white look: find each product picture's tile and un-flip it.
@@ -136,6 +151,8 @@ class AsdaActivity : Activity() {
   }
   function whiten(){
     var vw=innerWidth,vh=innerHeight;
+    // React may redraw a tile and drop our class: put it back.
+    [].forEach.call(document.querySelectorAll('img'),function(im){ var t=im.__fgTile; if(t&&t.isConnected&&!t.classList.contains('fg-orig')) t.classList.add('fg-orig'); });
     var imgs=[].slice.call(document.querySelectorAll('img')).filter(function(im){return !im.__fgw && !im.closest('.fg-orig') && isProductImg(im);});
     imgs.forEach(function(im){
       var tile=im.parentElement, el=tile;
@@ -147,7 +164,7 @@ class AsdaActivity : Activity() {
         el=up;
       }
       tile=el||tile;
-      if(tile && tile!==document.body){ tile.classList.add('fg-orig'); }
+      if(tile && tile!==document.body){ tile.classList.add('fg-orig'); im.__fgTile=tile; }
       im.__fgw=1;
     });
   }
@@ -197,6 +214,7 @@ class AsdaShop(private val act: Activity, private val onClose: (() -> Unit)? = n
     private val OFFERS = AsdaActivity.OFFERS
     private val FAVOURITES = AsdaActivity.FAVOURITES
     private val TROLLEY = AsdaActivity.TROLLEY
+    private val CHECKOUT = "https://www.nxrewards.com/"
 
     val view: LinearLayout
     lateinit var web: WebView
@@ -236,7 +254,7 @@ class AsdaShop(private val act: Activity, private val onClose: (() -> Unit)? = n
         head.addView(TextView(act).apply {
             val t = SpannableString("AsdaShop")
             t.setSpan(ForegroundColorSpan(GOLD), 4, 8, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            text = t; textSize = 28f; typeface = Typeface.create("sans-serif", Typeface.BOLD); setTextColor(INK)
+            text = t; textSize = 25f; typeface = Typeface.create("sans-serif", Typeface.BOLD); setTextColor(INK)
             letterSpacing = -0.01f
             setOnClickListener { load(HOME) }
         }, LinearLayout.LayoutParams(0, -2, 1f))
@@ -245,6 +263,13 @@ class AsdaShop(private val act: Activity, private val onClose: (() -> Unit)? = n
             text = "Offers"; textSize = 14f; setTextColor(GOLD); setPadding(dp(6), 0, 0, 0)
             setOnClickListener { load(OFFERS) }
         })
+        head.addView(TextView(act).apply {
+            text = "Checkout"; textSize = 14f; typeface = Typeface.DEFAULT_BOLD
+            setTextColor(0xFF14110A.toInt()); gravity = Gravity.CENTER
+            background = goldFill(dp(18).toFloat())
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+            setOnClickListener { load(CHECKOUT) }
+        }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(14) })
         root.addView(head)
 
         // ── Search pill with gold button
@@ -267,13 +292,13 @@ class AsdaShop(private val act: Activity, private val onClose: (() -> Unit)? = n
             addView(icon(R.drawable.ic_s_search, 0xFF14110A.toInt(), 22), FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER))
             setOnClickListener { doSearch() }
         }, LinearLayout.LayoutParams(dp(56), dp(46)))
-        searchRow.addView(pill)
-        root.addView(searchRow)
+        searchRow.addView(pill) // not shown: the page uses Asda's own search bar
 
         // ── "✦ Signed in shopping" hint + quick chips
         root.addView(LinearLayout(act).apply {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(20), dp(4), dp(16), dp(8))
+            visibility = View.GONE
             addView(icon(R.drawable.sym_spark, GOLD, 14))
             addView(TextView(context).apply {
                 text = "Add to trolley right here, signed in to your Asda account"
@@ -284,7 +309,7 @@ class AsdaShop(private val act: Activity, private val onClose: (() -> Unit)? = n
         chips.addView(chip("Offers", R.drawable.ic_s_tag, OFFERS, filled = true))
         chips.addView(chip("Favourites", R.drawable.sym_heart, FAVOURITES))
         chips.addView(chip("Groceries", R.drawable.sym_bag, HOME))
-        root.addView(HorizontalScrollView(act).apply { isHorizontalScrollBarEnabled = false; addView(chips) })
+        HorizontalScrollView(act).apply { isHorizontalScrollBarEnabled = false; addView(chips) } // chips hidden for more shop
 
         // ── Thin gold loading line + the shop itself
         bar = ProgressBar(act, null, android.R.attr.progressBarStyleHorizontal).apply {
@@ -320,9 +345,15 @@ class AsdaShop(private val act: Activity, private val onClose: (() -> Unit)? = n
     fun save(out: Bundle) { web.saveState(out) }
     fun restore(b: Bundle) { web.restoreState(b); loaded = true }
     fun handleBack(): Boolean { if (web.canGoBack()) { web.goBack(); return true }; return false }
-    fun focusSearch() {
-        input.requestFocus()
-        input.postDelayed({ (act.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(input, 0) }, 250)
+    /** Put the cursor in Asda's own search box (retries while the page is still loading). */
+    fun focusSearch(tries: Int = 12) {
+        web.evaluateJavascript("""(function(){var i=document.querySelector('input[type=search],input[name*=search i],input[placeholder*=search i],input[aria-label*=search i]');
+            if(!i) return 0; i.scrollIntoView({block:'center'}); i.focus(); i.click(); return 1;})()""") { r ->
+            if (r == "1") {
+                web.requestFocus()
+                (act.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(web, 0)
+            } else if (tries > 0) web.postDelayed({ focusSearch(tries - 1) }, 500)
+        }
     }
     fun hideKeyboard() {
         (act.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(input.windowToken, 0)
@@ -375,13 +406,9 @@ class AsdaShop(private val act: Activity, private val onClose: (() -> Unit)? = n
             override fun shouldOverrideUrlLoading(view: WebView, req: WebResourceRequest): Boolean {
                 val u = req.url
                 val host = u.host ?: ""
-                if (u.scheme == "http" || u.scheme == "https") {
-                    // Asda and its sign-in/payment partners stay in here; anything else opens outside.
-                    val inside = host.endsWith("asda.com") || host.endsWith("asda.co.uk") || req.isRedirect ||
-                        !req.hasGesture() || host.contains("paypal") || host.contains("3dsecure") ||
-                        host.contains("cardinalcommerce") || host.contains("adyen") || host.contains("worldpay")
-                    if (inside) return false
-                }
+                // Web pages (Asda, NX Rewards, payment and sign-in steps) all stay in here;
+                // only app links (tel:, intent:, mailto: …) go outside.
+                if (u.scheme == "http" || u.scheme == "https") return false
                 try { act.startActivity(Intent(Intent.ACTION_VIEW, u)) } catch (_: Exception) {}
                 return true
             }

@@ -19,7 +19,6 @@ class TrainWidget : AppWidgetProvider() {
             val v = RemoteViews(context.packageName, R.layout.widget_train)
             v.setOnClickPendingIntent(R.id.w_book, pending(context, "book", 1))
             v.setOnClickPendingIntent(R.id.w_root, pending(context, "book", 2))
-            v.setOnClickPendingIntent(R.id.w_times, pending(context, "times", 3))
             mgr.updateAppWidget(id, v)
         }
     }
@@ -47,11 +46,16 @@ class TrainLaunchActivity : Activity() {
             openWeb(url)
         } else {
             // 1) Uber app opening the Dewsbury → Leeds trains page, 2) the Uber app itself, 3) the page in Brave.
-            val inUber = Intent(Intent.ACTION_VIEW, url).setPackage(UBER)
-            if (!start(inUber)) {
+            // Try the Uber app's trains pages (route first), then its trains link, before falling back.
+            val tries = listOf(url, Uri.parse("https://www.uber.com/gb/en/ride/travel/trains/"), Uri.parse("uber://travel/trains"))
+            val opened = tries.any { u ->
+                val i = Intent(Intent.ACTION_VIEW, u).setPackage(UBER)
+                i.resolveActivity(packageManager) != null && start(i)
+            }
+            if (!opened) {
                 val app = packageManager.getLaunchIntentForPackage(UBER)
                 if (app != null && start(app)) {
-                    Toast.makeText(this, "Tap Services → Trains, then Dewsbury → Leeds", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, "Tap Services → Trains & coaches, then Dewsbury → Leeds", Toast.LENGTH_LONG).show()
                 } else {
                     openWeb(url)
                 }

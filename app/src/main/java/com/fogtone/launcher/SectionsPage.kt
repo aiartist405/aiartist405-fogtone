@@ -6,6 +6,7 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
+import android.view.DragEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
@@ -307,10 +308,41 @@ class SectionsPage(
                 paint(this, Look.s(prefs, "apps_label_color"))
             }
             cell.setOnClickListener { act.launch(e, frame) }
+            // Hold to pick the app up and drag it to a new spot (any section). Hold and let go without moving: the menu.
             cell.setOnLongClickListener {
                 it.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                appMenu(index, e)
+                dragKey = e.key
+                dragSection = index
+                dragMoved = false
+                val started = it.startDragAndDrop(android.content.ClipData.newPlainText("app", e.key), View.DragShadowBuilder(frame), null, 0)
+                if (started) it.alpha = 0.3f else appMenu(index, e)
                 true
+            }
+            val myKey = e.key
+            cell.setOnDragListener { v, ev ->
+                when (ev.action) {
+                    DragEvent.ACTION_DRAG_STARTED -> dragKey != null
+                    DragEvent.ACTION_DRAG_ENTERED -> {
+                        if (myKey != dragKey) { dragMoved = true; v.animate().scaleX(1.12f).scaleY(1.12f).setDuration(120).start() }
+                        true
+                    }
+                    DragEvent.ACTION_DRAG_EXITED -> {
+                        if (myKey == dragKey) dragMoved = true
+                        v.animate().scaleX(1f).scaleY(1f).setDuration(120).start(); true
+                    }
+                    DragEvent.ACTION_DRAG_LOCATION -> { autoScroll(v, ev.y); true }
+                    DragEvent.ACTION_DROP -> {
+                        v.scaleX = 1f; v.scaleY = 1f
+                        if (myKey != dragKey) dropApp(index, s.apps.indexOf(myKey))
+                        true
+                    }
+                    DragEvent.ACTION_DRAG_ENDED -> {
+                        v.alpha = 1f; v.scaleX = 1f; v.scaleY = 1f
+                        if (myKey == dragKey) dragEnded(index, e)
+                        true
+                    }
+                    else -> true
+                }
             }
             grid.addView(cell, GridLayout.LayoutParams().apply { width = cellW })
             count++
@@ -328,9 +360,57 @@ class SectionsPage(
             card.addView(grid)
         }
 
+        // Dropping on a section's empty space puts the app at the end of that section.
+        card.setOnDragListener { v, ev ->
+            when (ev.action) {
+                DragEvent.ACTION_DRAG_STARTED -> dragKey != null
+                DragEvent.ACTION_DRAG_ENTERED -> { if (index != dragSection) dragMoved = true; true }
+                DragEvent.ACTION_DRAG_LOCATION -> { autoScroll(v, ev.y); true }
+                DragEvent.ACTION_DROP -> { if (index != dragSection) { dragMoved = true; dropApp(index, -1) }; true }
+                else -> true
+            }
+        }
+
         return FrameLayout(act).apply {
             setPadding(0, dp(6), 0, dp(6))
             addView(card)
+        }
+    }
+
+    // ------------------------------------------------------------ drag to rearrange
+
+    private var dragKey: String? = null
+    private var dragSection = -1
+    private var dragMoved = false
+    private var dropped = false
+
+    /** Moves the app being dragged into section [to] at [at] (-1 = the end). */
+    private fun dropApp(to: Int, at: Int) {
+        val key = dragKey ?: return
+        val target = sections.getOrNull(to) ?: return
+        val pos = if (at < 0) target.apps.size else at
+        for (sec in sections) sec.apps.remove(key)
+        target.apps.add(pos.coerceIn(0, target.apps.size), key)
+        dropped = true
+        save()
+    }
+
+    private fun dragEnded(index: Int, e: AppEntry) {
+        val moved = dragMoved
+        dragKey = null
+        dragSection = -1
+        if (dropped) { dropped = false; list.post { render() } }
+        else if (!moved) list.post { appMenu(index, e) } // held without moving: the usual menu
+    }
+
+    private fun autoScroll(v: View, y: Float) {
+        val at = IntArray(2); v.getLocationOnScreen(at)
+        val sy = IntArray(2); scroll.getLocationOnScreen(sy)
+        val pos = at[1] + y - sy[1]
+        val edge = dp(90)
+        when {
+            pos < edge -> scroll.smoothScrollBy(0, -dp(18))
+            pos > scroll.height - edge -> scroll.smoothScrollBy(0, dp(18))
         }
     }
 
