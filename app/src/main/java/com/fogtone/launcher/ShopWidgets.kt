@@ -26,7 +26,13 @@ import java.net.URLEncoder
 /** Black-and-gold shopping widgets: a search box and three quick links for each shop. */
 object Shops {
     class Link(val label: String, val icon: Int, val url: String?)
-    class Shop(val id: String, val name: String, val pkg: String, val home: String, val search: (String) -> String, val links: List<Link>)
+    class Shop(
+        val id: String, val name: String, val pkg: String, val home: String, val search: (String) -> String, val links: List<Link>,
+        /** White-and-gold look instead of black-and-gold. */
+        val light: Boolean = false,
+        /** Your account lives in the app: never fall back to a browser (you wouldn't be signed in there). */
+        val appOnly: Boolean = false
+    )
 
     val ALL = listOf(
         Shop(
@@ -55,6 +61,16 @@ object Shops {
                 Link("Cart", R.drawable.sym_cart, "https://www.temu.com/shopping_cart.html"),
                 Link("Browse", R.drawable.sym_bag, null) // just opens the app
             )
+        ),
+        Shop(
+            "asda", "Asda", "com.asda.android", "https://www.asda.com/groceries",
+            { q -> "https://www.asda.com/groceries/search/" + URLEncoder.encode(q, "UTF-8").replace("+", "%20") },
+            listOf(
+                Link("Trolley", R.drawable.sym_cart, "https://www.asda.com/groceries/trolley"),
+                Link("Favourites", R.drawable.sym_heart, "https://www.asda.com/groceries/favourites"),
+                Link("Offers", R.drawable.ic_s_tag, "https://www.asda.com/groceries/offers")
+            ),
+            light = true, appOnly = true
         )
     )
 
@@ -69,12 +85,16 @@ object Shops {
         } else {
             if (tryStart(Intent(Intent.ACTION_VIEW, Uri.parse(url)).setPackage(shop.pkg))) return
         }
+        if (shop.appOnly) {
+            // Open the app itself so you stay signed in.
+            ctx.packageManager.getLaunchIntentForPackage(shop.pkg)?.let { if (tryStart(it)) return }
+        }
         val u = Uri.parse(url ?: shop.home)
         if (!tryStart(Intent(Intent.ACTION_VIEW, u).setPackage("com.brave.browser"))) tryStart(Intent(Intent.ACTION_VIEW, u))
     }
 
     fun update(ctx: Context, m: AppWidgetManager, ids: IntArray, shop: Shop) {
-        val v = RemoteViews(ctx.packageName, R.layout.widget_shop)
+        val v = RemoteViews(ctx.packageName, if (shop.light) R.layout.widget_shop_light else R.layout.widget_shop)
         v.setTextViewText(R.id.s_store, shop.name)
         // The shop's own logo (its app icon on this phone), in the same gold style as your other icons.
         val logo = try {
@@ -123,6 +143,10 @@ class ShopAliWidget : AppWidgetProvider() {
     override fun onUpdate(ctx: Context, m: AppWidgetManager, ids: IntArray) = Shops.update(ctx, m, ids, Shops.byId("aliexpress"))
 }
 
+class ShopAsdaWidget : AppWidgetProvider() {
+    override fun onUpdate(ctx: Context, m: AppWidgetManager, ids: IntArray) = Shops.update(ctx, m, ids, Shops.byId("asda"))
+}
+
 class ShopTemuWidget : AppWidgetProvider() {
     override fun onUpdate(ctx: Context, m: AppWidgetManager, ids: IntArray) = Shops.update(ctx, m, ids, Shops.byId("temu"))
 }
@@ -141,12 +165,14 @@ class ShopSearchActivity : Activity() {
         }
         val d = resources.displayMetrics.density
         fun dp(v: Int) = (v * d).toInt()
-        val gold = 0xFFF3D58B.toInt()
+        val light = shop.light
+        val gold = if (light) 0xFFB8893F.toInt() else 0xFFF3D58B.toInt()
+        val ink = if (light) 0xFF2A2418.toInt() else Color.WHITE
 
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(18), dp(16), dp(18), dp(18))
-            background = GradientDrawable().apply { setColor(0xF5161410.toInt()); cornerRadius = dp(22).toFloat(); setStroke(dp(1), 0x55F3D58B) }
+            background = GradientDrawable().apply { setColor(if (light) 0xFAFFFDF8.toInt() else 0xF5161410.toInt()); cornerRadius = dp(22).toFloat(); setStroke(dp(1), if (light) 0x99C9A257.toInt() else 0x55F3D58B) }
         }
         box.addView(TextView(this).apply {
             text = shop.name.uppercase()
@@ -157,13 +183,13 @@ class ShopSearchActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(14), 0, dp(6), 0)
-            background = GradientDrawable().apply { setColor(0xFF1E1A12.toInt()); cornerRadius = dp(14).toFloat(); setStroke(dp(1), 0x33F3D58B) }
+            background = GradientDrawable().apply { setColor(if (light) 0xFFF6F0E3.toInt() else 0xFF1E1A12.toInt()); cornerRadius = dp(14).toFloat(); setStroke(dp(1), if (light) 0x66C9A257 else 0x33F3D58B) }
         }
         row.addView(ImageView(this).apply { setImageResource(R.drawable.ic_s_search); setColorFilter(gold) }, LinearLayout.LayoutParams(dp(20), dp(20)))
         val input = EditText(this).apply {
             hint = "Search ${shop.name}"
-            setHintTextColor(0x80FFFFFF.toInt())
-            setTextColor(Color.WHITE)
+            setHintTextColor(if (light) 0x802A2418.toInt() else 0x80FFFFFF.toInt())
+            setTextColor(ink)
             textSize = 17f
             background = null
             isSingleLine = true
@@ -173,7 +199,7 @@ class ShopSearchActivity : Activity() {
         row.addView(input, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         val go = TextView(this).apply {
             text = "Go"
-            setTextColor(0xFF121212.toInt()); textSize = 15f; typeface = Typeface.DEFAULT_BOLD
+            setTextColor(if (light) Color.WHITE else 0xFF121212.toInt()); textSize = 15f; typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
             setPadding(dp(16), dp(9), dp(16), dp(9))
             background = GradientDrawable().apply { setColor(gold); cornerRadius = dp(14).toFloat() }
@@ -182,13 +208,18 @@ class ShopSearchActivity : Activity() {
         box.addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(12) })
         box.addView(TextView(this).apply {
             text = "Or open ${shop.name}"
-            setTextColor(0x99FFFFFF.toInt()); textSize = 13f
+            setTextColor(if (light) 0x992A2418.toInt() else 0x99FFFFFF.toInt()); textSize = 13f
             setPadding(dp(4), dp(14), 0, 0)
             setOnClickListener { Shops.open(this@ShopSearchActivity, shop, null); finish() }
         })
 
         fun submit() {
             val q = input.text.toString().trim()
+            if (q.isNotEmpty() && shop.appOnly) {
+                // Some apps only open on their home page; have the search ready to paste just in case.
+                (getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager)
+                    .setPrimaryClip(android.content.ClipData.newPlainText("search", q))
+            }
             Shops.open(this, shop, if (q.isEmpty()) null else shop.search(q))
             finish()
         }

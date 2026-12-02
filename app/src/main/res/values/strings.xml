@@ -17,4 +17,6 @@
     <string name="w_vpn_desc">One tap to connect or disconnect Proton VPN</string>
     <string name="w_trains_label">Train times · Dewsbury ⇄ Leeds</string>
     <string name="w_trains_desc">The next two live trains each way</string>
+    <string name="w_shop_asda_label">Shopping · Asda (white &amp; gold)</string>
+    <string name="w_shop_asda_desc">Search Asda and open your trolley in the Asda app</string>
 </resources>

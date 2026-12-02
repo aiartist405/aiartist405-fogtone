@@ -21,6 +21,7 @@
         <package android:name="com.amazon.mShop.android.shopping" />
         <package android:name="com.alibaba.aliexpresshd" />
         <package android:name="com.einnovation.temu" />
+        <package android:name="com.asda.android" />
         <package android:name="ch.protonvpn.android" />
         <package android:name="com.brave.browser" />
     </queries>
@@ -135,6 +136,13 @@
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_shop_temu" />
+        </receiver>
+
+        <receiver android:name=".ShopAsdaWidget" android:exported="true" android:label="@string/w_shop_asda_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_shop_asda" />
         </receiver>
 
         <activity
