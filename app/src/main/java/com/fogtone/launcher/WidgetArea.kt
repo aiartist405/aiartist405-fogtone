@@ -82,12 +82,12 @@ class WidgetArea(
             "gold_bold" -> duo(gold[0], gold[1], gold[2], 1.75f, -0.28f)
             "silver" -> duo(0.95f, 0.96f, 0.98f, 1.2f, -0.05f)
             "dim" -> android.graphics.ColorMatrixColorFilter(android.graphics.ColorMatrix().apply { setScale(0.7f, 0.7f, 0.7f, 1f) })
-            // The widget's own black background turns see-through (dark = clear) so it sits on the Fogtone card.
+            // Black becomes the warm near-black of the Fogtone cards; text and gold stay as they are.
             "card" -> android.graphics.ColorMatrixColorFilter(floatArrayOf(
-                1f, 0f, 0f, 0f, 0f,
-                0f, 1f, 0f, 0f, 0f,
-                0f, 0f, 1f, 0f, 0f,
-                1.6f, 1.6f, 1.6f, 0f, -40f
+                0.92f, 0f, 0f, 0f, 22f,
+                0f, 0.92f, 0f, 0f, 20f,
+                0f, 0f, 0.92f, 0f, 15f,
+                0f, 0f, 0f, 1f, 0f
             ))
             else -> null
         }
@@ -409,9 +409,16 @@ class WidgetArea(
             }
             window.addView(hv, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
             if (tint == "card") {
-                window.background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TL_BR, intArrayOf(0xF5161410.toInt(), 0xF50B0B0B.toInt())).apply {
-                    cornerRadius = dp(22).toFloat(); setStroke(dp(1), 0x55F3D58B)
+                // Fogtone card: same corner shape, warm near-black and thin gold edge as the other widgets.
+                window.background = android.graphics.drawable.GradientDrawable().apply { setColor(0xFF16140F.toInt()); cornerRadius = dp(22).toFloat() }
+                window.outlineProvider = object : ViewOutlineProvider() {
+                    override fun getOutline(view: View, outline: Outline) { outline.setRoundRect(0, 0, view.width, view.height, dp(22).toFloat()) }
                 }
+                window.addView(View(act).apply {
+                    background = android.graphics.drawable.GradientDrawable().apply {
+                        setColor(0); cornerRadius = dp(22).toFloat(); setStroke(dp(1), 0x66F3D58B)
+                    }
+                }, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
             }
             if (item.tint == "power") {
                 // Hide the app's own design and show the gold button; a tap presses the app's real button.

@@ -1432,6 +1432,9 @@ class HomeActivity : Activity() {
         }
     }
 
+    /** While an app is being dragged on My apps, the pages don't swipe. */
+    fun setPagerLocked(locked: Boolean) { pager.blockHorizontal = locked }
+
     private fun updateStatusBar() {
         val onHome = !::pager.isInitialized || pager.current == 1
         val screensOpen = ::widgetScreens.isInitialized && widgetScreens.offset > root.height / 2f

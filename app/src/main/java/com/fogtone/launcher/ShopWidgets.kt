@@ -77,6 +77,23 @@ object Shops {
     fun byId(id: String?) = ALL.firstOrNull { it.id == id } ?: ALL[0]
 
     /** Opens a page in the shop's app if it's installed, otherwise in Brave or the browser. */
+    /** Search suggestions as you type (Amazon UK's own suggestions). Runs off the main thread. */
+    fun suggest(shop: Shop, prefix: String): List<String> {
+        if (shop.id != "amazon") return emptyList()
+        return try {
+            val u = java.net.URL("https://completion.amazon.co.uk/api/2017/suggestions?limit=8&prefix=" +
+                URLEncoder.encode(prefix, "UTF-8") + "&suggestion-type=KEYWORD&page-type=Gateway&lop=en_GB&site-variant=mobile" +
+                "&client-info=amazon-search-ui&mid=A1F83G8C2ARO7P&alias=aps")
+            val c = u.openConnection() as java.net.HttpURLConnection
+            c.connectTimeout = 4000; c.readTimeout = 4000
+            c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) Mobile")
+            val body = c.inputStream.bufferedReader().use { it.readText() }
+            c.disconnect()
+            val a = org.json.JSONObject(body).optJSONArray("suggestions") ?: return emptyList()
+            (0 until a.length()).mapNotNull { a.optJSONObject(it)?.optString("value")?.takeIf { v -> v.isNotBlank() } }
+        } catch (e: Exception) { emptyList() }
+    }
+
     fun open(ctx: Context, shop: Shop, url: String?) {
         val flags = Intent.FLAG_ACTIVITY_NEW_TASK
         fun tryStart(i: Intent) = try { ctx.startActivity(i.addFlags(flags)); true } catch (e: Exception) { false }
@@ -213,6 +230,87 @@ class ShopSearchActivity : Activity() {
         }
         row.addView(go)
         box.addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(12) })
+
+        // ── Recent searches (with ✕ and Clear all) and, as you type, suggestions.
+        val prefs = getSharedPreferences("shop_search", MODE_PRIVATE)
+        val recentKey = "recent_" + shop.id
+        fun recents(): MutableList<String> = try {
+            val a = org.json.JSONArray(prefs.getString(recentKey, "[]")); (0 until a.length()).map { a.getString(it) }.toMutableList()
+        } catch (e: Exception) { mutableListOf() }
+        fun saveRecents(l: List<String>) = prefs.edit().putString(recentKey, org.json.JSONArray(l.take(12)).toString()).apply()
+        val listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(6), 0, 0) }
+        box.addView(listBox)
+        val dim = if (light) 0x992A2418.toInt() else 0x99F4EAD2.toInt()
+        lateinit var submitWith: (String) -> Unit
+        fun rowView(textLabel: CharSequence, iconRes: Int, onTap: () -> Unit, trailing: String?, onTrailing: (() -> Unit)?): View =
+            LinearLayout(this).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(10), dp(11), dp(4), dp(11))
+                addView(ImageView(context).apply { setImageResource(iconRes); setColorFilter(dim) }, LinearLayout.LayoutParams(dp(17), dp(17)))
+                addView(TextView(context).apply {
+                    text = textLabel; setTextColor(ink); textSize = 15.5f; maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(dp(12), 0, dp(8), 0)
+                }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                if (trailing != null) addView(TextView(context).apply {
+                    text = trailing; setTextColor(dim); textSize = 17f; gravity = Gravity.CENTER
+                    setPadding(dp(14), dp(2), dp(12), dp(2))
+                    setOnClickListener { onTrailing?.invoke() }
+                })
+                val tv = android.util.TypedValue(); context.theme.resolveAttribute(android.R.attr.selectableItemBackground, tv, true)
+                if (tv.resourceId != 0) foreground = context.getDrawable(tv.resourceId)
+                setOnClickListener { onTap() }
+            }
+        fun showRecents() {
+            listBox.removeAllViews()
+            val r = recents()
+            if (r.isEmpty()) return
+            listBox.addView(LinearLayout(this).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(6), dp(8), dp(4), dp(2))
+                addView(TextView(context).apply { text = "Recent searches"; setTextColor(gold); textSize = 12.5f; typeface = Typeface.DEFAULT_BOLD; letterSpacing = 0.04f },
+                    LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                addView(TextView(context).apply {
+                    text = "Clear all"; setTextColor(gold); textSize = 13f; setPadding(dp(12), dp(6), dp(8), dp(6))
+                    setOnClickListener { saveRecents(emptyList()); showRecents() }
+                })
+            })
+            for (q in r.take(8)) listBox.addView(rowView(q, R.drawable.ic_recent, { submitWith(q) }, "✕") {
+                saveRecents(recents().filter { it != q }); showRecents()
+            })
+        }
+        val ui = android.os.Handler(mainLooper)
+        var pending: Runnable? = null
+        var seq = 0
+        fun showSuggestions(typed: String, items: List<String>) {
+            listBox.removeAllViews()
+            // Matching recent searches first, then the shop's suggestions.
+            val mine = recents().filter { it.startsWith(typed, true) && !it.equals(typed, true) }.take(3)
+            for (q in (mine + items.filter { s2 -> mine.none { it.equals(s2, true) } }).take(8)) {
+                val label = android.text.SpannableString(q)
+                if (q.startsWith(typed, true)) label.setSpan(android.text.style.StyleSpan(Typeface.BOLD), typed.length, q.length, 0)
+                listBox.addView(rowView(label, if (q in mine) R.drawable.ic_recent else R.drawable.ic_s_search, { submitWith(q) }, "↖") {
+                    input.setText(q); input.setSelection(q.length)
+                })
+            }
+        }
+        input.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(a: CharSequence?, b: Int, c: Int, d: Int) {}
+            override fun onTextChanged(a: CharSequence?, b: Int, c: Int, d: Int) {}
+            override fun afterTextChanged(e: android.text.Editable?) {
+                val typed = e?.toString()?.trim() ?: ""
+                pending?.let { ui.removeCallbacks(it) }
+                if (typed.isEmpty()) { showRecents(); return }
+                showSuggestions(typed, emptyList())
+                val my = ++seq
+                pending = Runnable {
+                    Thread {
+                        val found = Shops.suggest(shop, typed)
+                        ui.post { if (my == seq && !isFinishing) showSuggestions(typed, found) }
+                    }.start()
+                }.also { ui.postDelayed(it, 160) }
+            }
+        })
+        showRecents()
         box.addView(TextView(this).apply {
             text = "Or open ${shop.name}"
             setTextColor(if (light) 0x992A2418.toInt() else 0x99FFFFFF.toInt()); textSize = 13f
@@ -222,6 +320,7 @@ class ShopSearchActivity : Activity() {
 
         fun submit() {
             val q = input.text.toString().trim()
+            if (q.isNotEmpty()) saveRecents(listOf(q) + recents().filter { !it.equals(q, true) })
             if (q.isNotEmpty() && shop.appOnly) {
                 // Some apps only open on their home page; have the search ready to paste just in case.
                 (getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager)
@@ -230,6 +329,7 @@ class ShopSearchActivity : Activity() {
             Shops.open(this, shop, if (q.isEmpty()) null else shop.search(q))
             finish()
         }
+        submitWith = { q -> input.setText(q); submit() }
         go.setOnClickListener { submit() }
         input.setOnEditorActionListener { _, action, ev ->
             if (action == EditorInfo.IME_ACTION_SEARCH || ev?.keyCode == KeyEvent.KEYCODE_ENTER) { submit(); true } else false

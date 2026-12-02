@@ -6,7 +6,7 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
-import android.view.DragEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
@@ -106,6 +106,10 @@ class SectionsPage(
     }
 
     private val container = LinearLayout(act)
+    private val grids = HashMap<Int, GridLayout>()
+    private val cards = HashMap<Int, View>()
+    private var drag: Drag? = null
+    private val layer = DragLayer()
     private val title = TextView(act)
     private val scroll = ScrollView(act)
     private val list = LinearLayout(act)
@@ -117,7 +121,8 @@ class SectionsPage(
     init {
         root.setBackgroundColor(0x8C0B0A08.toInt())
         container.orientation = LinearLayout.VERTICAL
-        root.addView(container, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        root.addView(layer, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        layer.addView(container, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 
         val header = LinearLayout(act).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -242,6 +247,7 @@ class SectionsPage(
 
     private fun render() {
         list.removeAllViews()
+        grids.clear(); cards.clear()
         if (sections.isEmpty()) {
             list.addView(TextView(act).apply {
                 text = "No sections yet.\nTap “+ Section” to make one (Banking, Fitness, Social…) or “Auto-sort” to group your apps for you."
@@ -287,7 +293,16 @@ class SectionsPage(
         })
         card.addView(head)
 
-        val grid = GridLayout(act).apply { columnCount = COLS }
+        val grid = GridLayout(act).apply {
+            columnCount = COLS
+            // Apps glide to their new places while you drag.
+            layoutTransition = android.animation.LayoutTransition().apply {
+                enableTransitionType(android.animation.LayoutTransition.CHANGING)
+                setDuration(180)
+                disableTransitionType(android.animation.LayoutTransition.APPEARING)
+                disableTransitionType(android.animation.LayoutTransition.DISAPPEARING)
+            }
+        }
         val iconBox = minOf(dp(54), cellW - dp(14))
         var count = 0
         for (key in s.apps) {
@@ -308,41 +323,12 @@ class SectionsPage(
                 paint(this, Look.s(prefs, "apps_label_color"))
             }
             cell.setOnClickListener { act.launch(e, frame) }
-            // Hold to pick the app up and drag it to a new spot (any section). Hold and let go without moving: the menu.
+            // Hold to pick the app up: it follows your finger and the other apps make room as you move.
+            cell.tag = e.key
             cell.setOnLongClickListener {
                 it.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                dragKey = e.key
-                dragSection = index
-                dragMoved = false
-                val started = it.startDragAndDrop(android.content.ClipData.newPlainText("app", e.key), View.DragShadowBuilder(frame), null, 0)
-                if (started) it.alpha = 0.3f else appMenu(index, e)
+                startDrag(it, index, e)
                 true
-            }
-            val myKey = e.key
-            cell.setOnDragListener { v, ev ->
-                when (ev.action) {
-                    DragEvent.ACTION_DRAG_STARTED -> dragKey != null
-                    DragEvent.ACTION_DRAG_ENTERED -> {
-                        if (myKey != dragKey) { dragMoved = true; v.animate().scaleX(1.12f).scaleY(1.12f).setDuration(120).start() }
-                        true
-                    }
-                    DragEvent.ACTION_DRAG_EXITED -> {
-                        if (myKey == dragKey) dragMoved = true
-                        v.animate().scaleX(1f).scaleY(1f).setDuration(120).start(); true
-                    }
-                    DragEvent.ACTION_DRAG_LOCATION -> { autoScroll(v, ev.y); true }
-                    DragEvent.ACTION_DROP -> {
-                        v.scaleX = 1f; v.scaleY = 1f
-                        if (myKey != dragKey) dropApp(index, s.apps.indexOf(myKey))
-                        true
-                    }
-                    DragEvent.ACTION_DRAG_ENDED -> {
-                        v.alpha = 1f; v.scaleX = 1f; v.scaleY = 1f
-                        if (myKey == dragKey) dragEnded(index, e)
-                        true
-                    }
-                    else -> true
-                }
             }
             grid.addView(cell, GridLayout.LayoutParams().apply { width = cellW })
             count++
@@ -360,17 +346,8 @@ class SectionsPage(
             card.addView(grid)
         }
 
-        // Dropping on a section's empty space puts the app at the end of that section.
-        card.setOnDragListener { v, ev ->
-            when (ev.action) {
-                DragEvent.ACTION_DRAG_STARTED -> dragKey != null
-                DragEvent.ACTION_DRAG_ENTERED -> { if (index != dragSection) dragMoved = true; true }
-                DragEvent.ACTION_DRAG_LOCATION -> { autoScroll(v, ev.y); true }
-                DragEvent.ACTION_DROP -> { if (index != dragSection) { dragMoved = true; dropApp(index, -1) }; true }
-                else -> true
-            }
-        }
-
+        grids[index] = grid
+        cards[index] = card
         return FrameLayout(act).apply {
             setPadding(0, dp(6), 0, dp(6))
             addView(card)
@@ -379,40 +356,130 @@ class SectionsPage(
 
     // ------------------------------------------------------------ drag to rearrange
 
-    private var dragKey: String? = null
-    private var dragSection = -1
-    private var dragMoved = false
-    private var dropped = false
 
-    /** Moves the app being dragged into section [to] at [at] (-1 = the end). */
-    private fun dropApp(to: Int, at: Int) {
-        val key = dragKey ?: return
-        val target = sections.getOrNull(to) ?: return
-        val pos = if (at < 0) target.apps.size else at
-        for (sec in sections) sec.apps.remove(key)
-        target.apps.add(pos.coerceIn(0, target.apps.size), key)
-        dropped = true
-        save()
+    private class Drag(val key: String, val entry: AppEntry, var section: Int, val cell: View, val ghost: ImageView,
+                       val startX: Float, val startY: Float, val grabX: Float, val grabY: Float) {
+        var moved = false
+        var cancelled = false
     }
 
-    private fun dragEnded(index: Int, e: AppEntry) {
-        val moved = dragMoved
-        dragKey = null
-        dragSection = -1
-        if (dropped) { dropped = false; list.post { render() } }
-        else if (!moved) list.post { appMenu(index, e) } // held without moving: the usual menu
-    }
-
-    private fun autoScroll(v: View, y: Float) {
-        val at = IntArray(2); v.getLocationOnScreen(at)
-        val sy = IntArray(2); scroll.getLocationOnScreen(sy)
-        val pos = at[1] + y - sy[1]
-        val edge = dp(90)
-        when {
-            pos < edge -> scroll.smoothScrollBy(0, -dp(18))
-            pos > scroll.height - edge -> scroll.smoothScrollBy(0, dp(18))
+    /** Wraps the page: once an app is picked up, every touch goes to the drag (not to scrolling or paging). */
+    private inner class DragLayer : FrameLayout(act) {
+        var lastRawX = 0f
+        var lastRawY = 0f
+        override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+            lastRawX = ev.rawX; lastRawY = ev.rawY
+            val d = drag ?: return super.dispatchTouchEvent(ev)
+            if (!d.cancelled) {
+                d.cancelled = true
+                val c = MotionEvent.obtain(ev); c.action = MotionEvent.ACTION_CANCEL
+                super.dispatchTouchEvent(c); c.recycle()
+            }
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_MOVE -> dragMove(ev.rawX, ev.rawY)
+                MotionEvent.ACTION_UP -> dragDrop()
+                MotionEvent.ACTION_CANCEL -> dragDrop()
+            }
+            return true
         }
     }
+
+    private fun startDrag(cell: View, section: Int, e: AppEntry) {
+        if (drag != null) return
+        val bmp = android.graphics.Bitmap.createBitmap(cell.width.coerceAtLeast(1), cell.height.coerceAtLeast(1), android.graphics.Bitmap.Config.ARGB_8888)
+        cell.draw(android.graphics.Canvas(bmp))
+        val cl = IntArray(2); cell.getLocationOnScreen(cl)
+        val ll = IntArray(2); layer.getLocationOnScreen(ll)
+        val ghost = ImageView(act).apply {
+            setImageBitmap(bmp)
+            elevation = dp(12).toFloat()
+            translationX = (cl[0] - ll[0]).toFloat()
+            translationY = (cl[1] - ll[1]).toFloat()
+        }
+        layer.addView(ghost, FrameLayout.LayoutParams(cell.width, cell.height))
+        ghost.animate().scaleX(1.15f).scaleY(1.15f).alpha(0.95f).setDuration(140).start()
+        cell.visibility = View.INVISIBLE
+        drag = Drag(e.key, e, section, cell, ghost, layer.lastRawX, layer.lastRawY,
+            layer.lastRawX - cl[0], layer.lastRawY - cl[1])
+        // Keep the pager and page scrolling from taking this touch.
+        layer.parent?.requestDisallowInterceptTouchEvent(true)
+        act.setPagerLocked(true)
+    }
+
+    private fun dragMove(rx: Float, ry: Float) {
+        val d = drag ?: return
+        if (!d.moved && Math.hypot((rx - d.startX).toDouble(), (ry - d.startY).toDouble()) > dp(10)) d.moved = true
+        val ll = IntArray(2); layer.getLocationOnScreen(ll)
+        d.ghost.translationX = rx - d.grabX - ll[0]
+        d.ghost.translationY = ry - d.grabY - ll[1]
+
+        // Scroll when near the top or bottom.
+        val sl = IntArray(2); scroll.getLocationOnScreen(sl)
+        val y = ry - sl[1]
+        if (y < dp(90)) scroll.scrollBy(0, -dp(14)) else if (y > scroll.height - dp(90)) scroll.scrollBy(0, dp(14))
+
+        // Which slot is under the finger?
+        val r = android.graphics.Rect()
+        for ((si, grid) in grids) {
+            val card = cards[si] ?: continue
+            if (!card.getGlobalVisibleRect(r) || !r.contains(rx.toInt(), ry.toInt())) continue
+            var target = -1
+            for (ci in 0 until grid.childCount) {
+                val c = grid.getChildAt(ci)
+                if (c === d.cell) continue
+                if (c.getGlobalVisibleRect(r) && r.contains(rx.toInt(), ry.toInt())) { target = ci; break }
+            }
+            if (target < 0 && si == d.section) return // over its own section's empty space: stay put
+            val from = d.cell.parent as? GridLayout ?: return
+            if (from === grid && target == grid.indexOfChild(d.cell)) return
+            if (target < 0) target = grid.childCount
+            from.removeView(d.cell)
+            grid.addView(d.cell, target.coerceIn(0, grid.childCount), GridLayout.LayoutParams().apply { width = d.cell.width })
+            d.section = si
+            d.cell.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            return
+        }
+    }
+
+    private fun dragDrop() {
+        val d = drag ?: return
+        drag = null
+        act.setPagerLocked(false)
+        if (!d.moved) {
+            d.ghost.animate().cancel(); layer.removeView(d.ghost)
+            d.cell.visibility = View.VISIBLE
+            appMenu(sectionIndexOf(d.key), d.entry) // held without moving: the usual menu
+            return
+        }
+        // Save the new order from what's on screen.
+        val grid = d.cell.parent as? GridLayout
+        if (grid != null) {
+            val keys = (0 until grid.childCount).mapNotNull { grid.getChildAt(it).tag as? String }
+            for (sec in sections) sec.apps.remove(d.key)
+            val target = sections.getOrNull(d.section)
+            if (target != null) {
+                val before = keys.indexOf(d.key)
+                // Put it after the visible app before it (hidden/uninstalled entries keep their spots).
+                val prev = keys.getOrNull(before - 1)
+                val at = if (prev == null) 0 else target.apps.indexOf(prev) + 1
+                target.apps.add(at.coerceIn(0, target.apps.size), d.key)
+            }
+            save()
+        }
+        // Settle the icon into its new spot.
+        d.cell.post {
+            val cl = IntArray(2); d.cell.getLocationOnScreen(cl)
+            val ll = IntArray(2); layer.getLocationOnScreen(ll)
+            d.ghost.animate().translationX((cl[0] - ll[0]).toFloat()).translationY((cl[1] - ll[1]).toFloat())
+                .scaleX(1f).scaleY(1f).alpha(1f).setDuration(160).withEndAction {
+                    layer.removeView(d.ghost)
+                    d.cell.visibility = View.VISIBLE
+                    render()
+                }.start()
+        }
+    }
+
+    private fun sectionIndexOf(key: String) = sections.indexOfFirst { key in it.apps }.coerceAtLeast(0)
 
     // ------------------------------------------------------------ menus
 

@@ -113,7 +113,9 @@ class AsdaActivity : Activity() {
     .fg-orig{filter:invert(1) hue-rotate(180deg)!important;background:#fff!important;border-radius:14px!important}
     .fg-orig img,.fg-orig picture,.fg-orig video,.fg-orig canvas,.fg-orig [style*="background-image"],.fg-orig .fg-gold,.fg-orig .fg-ghost{filter:none!important}
     .fg-orig .fg-orig{filter:none!important}
-    img.fg-logo,svg.fg-logo,.fg-logo{filter:brightness(0) saturate(100%) invert(83%) sepia(32%) saturate(720%) hue-rotate(354deg) brightness(97%) contrast(92%) invert(1) hue-rotate(180deg)!important}
+    img.fg-logo,svg.fg-logo,.fg-logo{display:none!important}
+    .fg-logotext{filter:invert(1) hue-rotate(180deg)!important;color:#E9C46A!important;font:900 30px/1 Arial,Helvetica,sans-serif!important;
+      letter-spacing:-1px;display:inline-block;vertical-align:middle;text-shadow:0 1px 0 rgba(0,0,0,.4)}
     a,button,[role=button]{-webkit-tap-highlight-color:rgba(233,196,106,.25)}
   `;
   var s=document.createElement('style'); s.id='fogtone-skin'; s.textContent=css;
@@ -139,7 +141,13 @@ class AsdaActivity : Activity() {
       var lab=((l.getAttribute('alt')||'')+(l.getAttribute('aria-label')||'')+(l.closest('a')?(l.closest('a').getAttribute('aria-label')||l.closest('a').getAttribute('href')||''):'')+(l.parentElement&&l.parentElement.className||'')).toString().toLowerCase();
       if(!/asda|logo|home|^\/$/.test(lab) && !(l.closest('a')&&l.closest('a').getAttribute('href')=='/')) return;
       if(l.closest('form')) return;
+      // The logo picture can't be recoloured cleanly, so it's swapped for ASDA in gold lettering.
       l.classList.add('fg-logo');
+      var prev=l.previousElementSibling;
+      if(!(prev&&prev.classList&&prev.classList.contains('fg-logotext'))){
+        var t=document.createElement('span'); t.className='fg-logotext'; t.textContent='ASDA';
+        l.parentNode.insertBefore(t,l);
+      }
     });
   }
   // Products keep Asda's original white look: find each product picture's tile and un-flip it.
