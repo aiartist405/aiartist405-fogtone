@@ -109,6 +109,9 @@ class AsdaActivity : Activity() {
     .fg-ghost{filter:invert(1) hue-rotate(180deg)!important;background:#16140F!important;color:#F3D58B!important;
       border:1px solid rgba(243,213,139,.55)!important;border-radius:999px!important}
     .fg-ghost *{color:#F3D58B!important;fill:#F3D58B!important}
+    .fg-orig{filter:invert(1) hue-rotate(180deg)!important;background:#fff!important;border-radius:14px!important}
+    .fg-orig img,.fg-orig picture,.fg-orig video,.fg-orig canvas,.fg-orig [style*="background-image"],.fg-orig .fg-gold,.fg-orig .fg-ghost{filter:none!important}
+    .fg-orig .fg-orig{filter:none!important}
     a,button,[role=button]{-webkit-tap-highlight-color:rgba(233,196,106,.25)}
   `;
   var s=document.createElement('style'); s.id='fogtone-skin'; s.textContent=css;
@@ -124,7 +127,48 @@ class AsdaActivity : Activity() {
       else if (ghost.test(t)) { b.classList.add('fg-ghost'); b.__fg=1; }
     });
   }
+  // Products keep Asda's original white look: find each product picture's tile and un-flip it.
+  function isProductImg(im){
+    var w=im.clientWidth,h=im.clientHeight; if(w<56||h<56) return false;
+    var r=w/h; if(r<0.55||r>1.8) return false;
+    var src=(im.currentSrc||im.src||'').toLowerCase();
+    return !/logo|icon|sprite|banner|badge|flag/.test(src);
+  }
+  function whiten(){
+    var vw=innerWidth,vh=innerHeight;
+    var imgs=[].slice.call(document.querySelectorAll('img')).filter(function(im){return !im.__fgw && !im.closest('.fg-orig') && isProductImg(im);});
+    imgs.forEach(function(im){
+      var tile=im.parentElement, el=tile;
+      while(el && el.parentElement && el.parentElement!==document.body){
+        var up=el.parentElement;
+        if(up.offsetWidth>vw*0.72 || up.offsetHeight>vh*0.85 || up.querySelector('h1')) break;
+        var n=[].filter.call(up.querySelectorAll('img'),isProductImg).length;
+        if(n>1) break;
+        el=up;
+      }
+      tile=el||tile;
+      if(tile && tile!==document.body){ tile.classList.add('fg-orig'); }
+      im.__fgw=1;
+    });
+  }
+  var gild0=gild; gild=function(){ gild0(); try{whiten();}catch(e){} };
   window.__fogtoneGild=gild; gild();
+  document.addEventListener('load',function(e){ if(e.target&&e.target.tagName=='IMG'){ clearTimeout(window.__fgL); window.__fgL=setTimeout(gild,150);} },true);
+  // Tell Fogtone whether a touch is on something that scrolls sideways (photo carousels etc.).
+  function sideways(el){
+    for(;el&&el!==document.documentElement;el=el.parentElement){
+      var cs=getComputedStyle(el);
+      if((cs.overflowX=='auto'||cs.overflowX=='scroll')&&el.scrollWidth>el.clientWidth+4) return 1;
+      if(cs.scrollSnapType&&cs.scrollSnapType!='none'&&el.scrollWidth>el.clientWidth+4) return 1;
+      if(el.getAttribute&&el.getAttribute('aria-roledescription')=='carousel') return 1;
+      var c=el.className; c=(c&&c.baseVal!==undefined)?c.baseVal:(c||'');
+      if(/carousel|swiper|slider|slick|glide|splide|gallery|scroller|flicking/i.test(c)) return 1;
+    }
+    return 0;
+  }
+  document.addEventListener('touchstart',function(e){
+    try{ window.FogtoneShop && FogtoneShop.sideways(sideways(e.target)==1); }catch(x){}
+  },{capture:true,passive:true});
   new MutationObserver(function(){ clearTimeout(window.__fgT); window.__fgT=setTimeout(gild,120); })
     .observe(document.documentElement,{childList:true,subtree:true});
 })();
@@ -164,6 +208,8 @@ class AsdaShop(private val act: Activity, private val onClose: (() -> Unit)? = n
     private val ctx: Context get() = act
     private fun dp(v: Int) = (v * act.resources.displayMetrics.density).toInt()
     private var loaded = false
+    /** What the page said about the current touch: 1 = on a sideways scroller, 0 = not, -1 = not heard yet. */
+    @Volatile private var sidewaysTouch = -1
     /** Header and bottom bar take the system bar space when used as a launcher page. */
     private var topPad: View
     private var bottomPad: View
@@ -283,12 +329,16 @@ class AsdaShop(private val act: Activity, private val onClose: (() -> Unit)? = n
         input.clearFocus()
     }
 
-    /** True if a touch at this screen point should stay with the shop (not swipe pages). */
-    fun ownsTouch(rawX: Float, rawY: Float): Boolean {
+    /**
+     * Should this sideways swipe stay with the shop? Only when it's on something that
+     * scrolls sideways (photo carousels, offer rails). Anywhere else, it swipes pages.
+     */
+    fun ownsTouch(rawX: Float, rawY: Float, dx: Float): Boolean {
         if (rawX < dp(28)) return false // left-edge swipe always goes back to My apps
         val r = android.graphics.Rect()
-        if (!web.getGlobalVisibleRect(r)) return false
-        return r.contains(rawX.toInt(), rawY.toInt())
+        if (!web.getGlobalVisibleRect(r) || !r.contains(rawX.toInt(), rawY.toInt())) return false
+        if (web.canScrollHorizontally(if (dx > 0) -1 else 1)) return true // zoomed-in page
+        return sidewaysTouch != 0 // carousels win; if the page hasn't answered yet, play safe
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -306,6 +356,13 @@ class AsdaShop(private val act: Activity, private val onClose: (() -> Unit)? = n
             cacheMode = WebSettings.LOAD_DEFAULT
             // Look like ordinary mobile Chrome so Asda's sign-in treats it normally.
             userAgentString = userAgentString.replace("; wv", "").replace(Regex("Version/\\S+ "), "")
+        }
+        web.addJavascriptInterface(object {
+            @android.webkit.JavascriptInterface fun sideways(on: Boolean) { sidewaysTouch = if (on) 1 else 0 }
+        }, "FogtoneShop")
+        web.setOnTouchListener { _, e ->
+            if (e.actionMasked == android.view.MotionEvent.ACTION_DOWN) sidewaysTouch = -1
+            false
         }
         web.webChromeClient = object : WebChromeClient() {
             override fun onProgressChanged(view: WebView, p: Int) {

@@ -192,7 +192,7 @@ class HomeActivity : Activity() {
         // Swipe left past My apps: the full Asda shop.
         asdaShop = AsdaShop(this)
         pager.addView(asdaShop.view, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        pager.ownsTouch = { x, y -> pager.current == 3 && asdaShop.ownsTouch(x, y) }
+        pager.ownsTouch = { x, y, dx -> pager.current == 3 && asdaShop.ownsTouch(x, y, dx) }
 
         // Moving clouds / leaves / gold on the home wallpaper.
         living = LivingWallpaper(wallpaperView, wallpaperView, prefs)
