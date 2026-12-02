@@ -61,6 +61,10 @@ class PagerLayout @JvmOverloads constructor(
         vt.addMovement(ev)
     }
 
+    /** Return true when a touch starting at this screen point belongs to the page (e.g. a web page), not to paging. */
+    var ownsTouch: ((rawX: Float, rawY: Float) -> Boolean)? = null
+    private var touchOwned = false
+
     /** While true (e.g. dragging a widget screen up), sideways swipes are ignored. */
     var blockHorizontal = false
 
@@ -82,7 +86,7 @@ class PagerLayout @JvmOverloads constructor(
     }
 
     private fun isHorizontal(ev: MotionEvent): Boolean {
-        if (blockHorizontal) return false
+        if (blockHorizontal || touchOwned) return false
         val dx = abs(ev.x - downX)
         return dx > slop && dx > abs(ev.y - downY) * 1.3f
     }
@@ -111,6 +115,7 @@ class PagerLayout @JvmOverloads constructor(
                 downY = ev.y
                 lastX = ev.x
                 dragging = false
+                touchOwned = scroller.isFinished && ownsTouch?.invoke(ev.rawX, ev.rawY) == true
                 if (!scroller.isFinished) {
                     startDrag(ev)
                     return true

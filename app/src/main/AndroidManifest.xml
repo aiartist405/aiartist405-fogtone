@@ -146,6 +146,16 @@
         </receiver>
 
         <activity
+            android:name=".AsdaActivity"
+            android:exported="false"
+            android:label="Asda"
+            android:launchMode="singleTask"
+            android:taskAffinity="com.fogtone.launcher.asda"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
+            android:windowSoftInputMode="adjustResize"
+            android:theme="@android:style/Theme.Material.NoActionBar" />
+
+        <activity
             android:name=".ShopSearchActivity"
             android:exported="false"
             android:excludeFromRecents="true"

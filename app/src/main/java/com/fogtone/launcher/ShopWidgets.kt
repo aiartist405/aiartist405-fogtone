@@ -68,7 +68,7 @@ object Shops {
             listOf(
                 Link("Trolley", R.drawable.sym_cart, "https://www.asda.com/groceries/trolley"),
                 Link("Favourites", R.drawable.sym_heart, "https://www.asda.com/groceries/favourites"),
-                Link("Offers", R.drawable.ic_s_tag, "https://www.asda.com/groceries/offers")
+                Link("Offers", R.drawable.ic_s_tag, "https://www.asda.com/groceries/special-offers/all-offers")
             ),
             light = true, appOnly = true
         )
@@ -157,6 +157,13 @@ class ShopSearchActivity : Activity() {
         super.onCreate(savedInstanceState)
         val shop = Shops.byId(intent.getStringExtra("shop"))
         val what = intent.getStringExtra("what") ?: "search"
+        if (shop.id == "asda") {
+            // Asda opens in Fogtone's own signed-in shop page.
+            val i = what.removePrefix("link").toIntOrNull()
+            if (what.startsWith("link") && i != null) AsdaActivity.start(this, shop.links.getOrNull(i)?.url)
+            else AsdaActivity.start(this, focusSearch = true)
+            finish(); return
+        }
         if (what.startsWith("link")) {
             val i = what.removePrefix("link").toIntOrNull() ?: 0
             Shops.open(this, shop, shop.links.getOrNull(i)?.url)

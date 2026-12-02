@@ -82,6 +82,7 @@ class HomeActivity : Activity() {
     private lateinit var pageDots: LinearLayout
     private lateinit var newsPage: NewsPage
     private lateinit var sectionsPage: SectionsPage
+    private lateinit var asdaShop: AsdaShop
     private lateinit var rippleOverlay: RippleOverlay
     private lateinit var water: WaterRipple
     private var pendingSlot = "home"
@@ -188,6 +189,10 @@ class HomeActivity : Activity() {
         // Side pages
         newsPage = NewsPage(this, prefs, findViewById(R.id.newsPage))
         sectionsPage = SectionsPage(this, prefs, findViewById(R.id.appsPage))
+        // Swipe left past My apps: the full Asda shop.
+        asdaShop = AsdaShop(this)
+        pager.addView(asdaShop.view, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        pager.ownsTouch = { x, y -> pager.current == 3 && asdaShop.ownsTouch(x, y) }
 
         // Moving clouds / leaves / gold on the home wallpaper.
         living = LivingWallpaper(wallpaperView, wallpaperView, prefs)
@@ -326,6 +331,7 @@ class HomeActivity : Activity() {
         // A home screen never closes itself; Back only closes overlays.
         when {
             newsPage.handleBack() -> Unit
+            pager.current == 3 && asdaShop.handleBack() -> Unit
             drawerOpen -> closeDrawer()
             widgetScreens.handleBack() -> Unit
             panel?.view?.visibility == View.VISIBLE -> closeCustomise()
@@ -607,6 +613,7 @@ class HomeActivity : Activity() {
         appsButton.place()
         newsPage.setInsets(insetTop, insetBottom)
         sectionsPage.setInsets(insetTop, insetBottom)
+        if (::asdaShop.isInitialized) asdaShop.setInsets(insetTop, insetBottom)
         (pageDots.layoutParams as FrameLayout.LayoutParams).bottomMargin = insetBottom + dp(6)
         pageDots.requestLayout()
         placePanel()
@@ -1388,7 +1395,7 @@ class HomeActivity : Activity() {
 
     private fun setupPager() {
         val dotSize = dp(6)
-        for (i in 0 until 3) {
+        for (i in 0 until 4) {
             val dot = View(this)
             dot.background = GradientDrawable().apply { shape = GradientDrawable.OVAL }
             pageDots.addView(dot, LinearLayout.LayoutParams(dotSize, dotSize).apply {
@@ -1411,6 +1418,7 @@ class HomeActivity : Activity() {
             updateDots(page)
             updateStatusBar()
             if (page == 0) newsPage.onShown() else newsPage.onHidden()
+            if (page == 3) asdaShop.onShown() else asdaShop.hideKeyboard()
             if (page != 1 && drawerOpen) closeDrawer(animate = false)
         }
     }
@@ -1427,8 +1435,9 @@ class HomeActivity : Activity() {
         val screensOpen = ::widgetScreens.isInitialized && widgetScreens.offset > root.height / 2f
         // Status bar icons: dark on today's news and my apps, white on the widget screens and the app list,
         // and on home they follow the wallpaper style.
+        val onShop = ::pager.isInitialized && pager.current == 3
         val dark = when {
-            screensOpen || drawerOpen -> false
+            screensOpen || drawerOpen || onShop -> false
             !onHome -> true
             else -> WallpaperStore.lightTop(str("tone_style"))
         }
