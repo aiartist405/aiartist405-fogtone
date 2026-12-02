@@ -279,6 +279,7 @@ class HomeActivity : Activity() {
         reloadApps()
         maybeAskDefaultHome()
         isResumedNow = true
+        if (TrainTimes.hasWidgets(this)) TrainTimes.refresh(this)
         living.start()
         widgetScreens.setMotionAllowed(true)
     }

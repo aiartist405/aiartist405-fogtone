@@ -15,4 +15,6 @@
     <string name="w_shop_temu_desc">Search Temu and jump to your orders</string>
     <string name="w_vpn_label">Proton VPN button</string>
     <string name="w_vpn_desc">One tap to connect or disconnect Proton VPN</string>
+    <string name="w_trains_label">Train times · Dewsbury ⇄ Leeds</string>
+    <string name="w_trains_desc">The next two live trains each way</string>
 </resources>

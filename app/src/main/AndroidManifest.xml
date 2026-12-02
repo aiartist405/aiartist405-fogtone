@@ -82,6 +82,26 @@
             <meta-data android:name="android.service.wallpaper" android:resource="@xml/lock_wallpaper" />
         </service>
 
+        <!-- Live train times -->
+        <receiver android:name=".TrainTimesWidget" android:exported="true" android:label="@string/w_trains_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_trains" />
+        </receiver>
+        <receiver android:name=".TrainTimesTick" android:exported="false" />
+        <activity
+            android:name=".TrainSetupActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:windowSoftInputMode="stateVisible|adjustResize"
+            android:theme="@android:style/Theme.DeviceDefault.Dialog.NoActionBar">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+
         <!-- Proton VPN one-tap button -->
         <receiver android:name=".VpnWidget" android:exported="true" android:label="@string/w_vpn_label">
             <intent-filter>
