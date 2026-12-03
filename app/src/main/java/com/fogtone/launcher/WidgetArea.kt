@@ -57,7 +57,8 @@ class WidgetArea(
     /** Recolour another app's widget so it matches the theme (it's a filter over the whole widget). */
     private val TINTS = listOf("off" to "Original colours", "gold" to "Black & gold", "gold_bold" to "Black & gold, high contrast", "silver" to "Black & silver", "dim" to "Darker",
         "card" to "Fogtone card (matches my widgets)",
-        "power" to "Gold power button (for VPN and other on/off widgets)")
+        "power" to "Gold power button (for VPN and other on/off widgets)",
+        "power_black" to "Black power button")
 
     private fun tintFilter(id: String): android.graphics.ColorMatrixColorFilter? {
         val lr = 0.2126f; val lg = 0.7152f; val lb = 0.0722f
@@ -420,11 +421,11 @@ class WidgetArea(
                     }
                 }, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
             }
-            if (item.tint == "power") {
+            if (item.tint.startsWith("power")) {
                 // Hide the app's own design and show the gold button; a tap presses the app's real button.
                 hv.alpha = 0f
                 window.clipToOutline = false
-                window.addView(PowerSkin(act, prefs, hv), FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+                window.addView(PowerSkin(act, prefs, hv, black = item.tint == "power_black"), FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
             } else {
                 tintFilter(tint)?.let { f -> hv.setLayerType(View.LAYER_TYPE_HARDWARE, android.graphics.Paint().apply { colorFilter = f }) }
                 window.addView(WidgetShine(act, prefs), FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
@@ -444,7 +445,7 @@ class WidgetArea(
                     val lw = layer.width; val lh = layer.height
                     if (lw == 0 || lh == 0) { layer.post { place() }; return }
                     // The gold button is only as wide as the button itself, so it can go anywhere.
-                    val cw = if (item.tint == "power") (dp(item.h) * 0.88f).roundToInt()
+                    val cw = if (item.tint.startsWith("power")) (dp(item.h) * 0.88f).roundToInt()
                     else (((lw - dp(28) + stack.gap) * item.w / 1000f) - stack.gap).roundToInt().coerceAtLeast(dp(40))
                     (frame.layoutParams as FrameLayout.LayoutParams).width = cw
                     frame.layoutParams = frame.layoutParams
@@ -486,7 +487,7 @@ class WidgetArea(
         // getLocationInWindow includes the drag translation and the lift scale; undo the scale's offset.
         var x = fl[0] - ll[0] + f.width * (f.scaleX - 1f) / 2f
         val dropped = saved().firstOrNull { it.id == f.widgetId }
-        if (dropped?.tint == "power") {
+        if (dropped?.tint?.startsWith("power") == true) {
             // The button is drawn in the middle of the widget; place the narrow button where it was seen.
             val bw = dp(dropped.h) * 0.88f
             x += (f.width - bw) / 2f
@@ -558,7 +559,7 @@ class WidgetArea(
     }
 
     private fun frameStyle(item: Item): String =
-        if (item.tint == "power") "none" // the gold button stands on its own
+        if (item.tint.startsWith("power")) "none" // the gold button stands on its own
         else GoldFrames.normalise(if (item.frame == "default") Look.s(prefs, "widget_frame") else item.frame)
 
     private fun frameDialog(id: Int) {
@@ -605,6 +606,7 @@ class WidgetArea(
 
     /** Lists every widget on the phone, grouped by app, Fogtone-styled. */
     fun pick() {
+        pendingTint = "off"
         val pm = act.packageManager
         val providers = mgr.installedProviders
             .filter { it.widgetCategory and AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN != 0 }
@@ -688,9 +690,24 @@ class WidgetArea(
         if (!reconfigure) finishAdd(id)
     }
 
+    /** Tint for the next widget added (e.g. the black power button). */
+    private var pendingTint = "off"
+
+    /** Adds Proton VPN's small widget straight away as a power button (black or gold). */
+    fun addVpnButton(tint: String) {
+        val providers = mgr.installedProviders.filter { it.provider.packageName == Vpn.PKG }
+        val info = providers.minByOrNull { it.minWidth * it.minHeight }
+        if (info == null) { act.toastText("Proton VPN isn't installed"); return }
+        pendingTint = tint
+        add(info)
+    }
+
     private fun finishAdd(id: Int) {
         val list = saved()
-        if (list.none { it.id == id }) list.add(Item(id, 1000, pendingH))
+        if (list.none { it.id == id }) list.add(Item(id, 1000, pendingH, tint = pendingTint).apply {
+            if (pendingTint.startsWith("power")) { frame = "none"; h = 130; fx = 700; fy = 300 }
+        })
+        pendingTint = "off"
         save(list)
         pendingId = -1
         rebuild()
@@ -729,11 +746,23 @@ class WidgetArea(
  * The app's widget is still there underneath, invisible; a tap presses its real button, so the app
  * does the connecting itself without opening.
  */
-class PowerSkin(ctx: Context, private val prefs: SharedPreferences, private val hv: AppWidgetHostView) : View(ctx) {
+class PowerSkin(ctx: Context, private val prefs: SharedPreferences, private val hv: AppWidgetHostView, private val black: Boolean = false) : View(ctx) {
     companion object {
         private val live = java.util.Collections.newSetFromMap(java.util.WeakHashMap<PowerSkin, Boolean>())
         /** Redraw every gold button (the VPN went on or off). */
         fun refreshAll() = live.toList().forEach { it.post { it.invalidate() } }
+
+        private var lastPress = 0L
+        /** Turns the VPN on if it's off, using any power button that's set up. Never turns it off. */
+        fun ensureOn(ctx: Context): Boolean {
+            if (Vpn.isOn(ctx)) return true
+            val now = android.os.SystemClock.uptimeMillis()
+            if (now - lastPress < 15_000) return false
+            val skin = live.firstOrNull { it.isAttachedToWindow } ?: return false
+            lastPress = now
+            skin.post { if (!Vpn.isOn(ctx)) skin.pressRealButton() }
+            return true
+        }
     }
 
     private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.FILTER_BITMAP_FLAG)
@@ -792,7 +821,7 @@ class PowerSkin(ctx: Context, private val prefs: SharedPreferences, private val 
     override fun onDraw(c: android.graphics.Canvas) {
         val on = Vpn.isOn(context)
         if (cache == null || cacheOn != on) {
-            cache = Vpn.button(context, on, Look.s(prefs, "icon_finish"))
+            cache = Vpn.button(context, on, Look.s(prefs, "icon_finish"), black)
             cacheOn = on
         }
         val b = cache ?: return
@@ -803,7 +832,7 @@ class PowerSkin(ctx: Context, private val prefs: SharedPreferences, private val 
         val left = (width - side) / 2f
         c.drawBitmap(b, null, android.graphics.RectF(left, 0f, left + side, side), paint)
         text.textSize = 10f * d
-        text.color = if (on) 0xFFF7E3A8.toInt() else 0xB3E9C46A.toInt()
+        text.color = if (black) (if (on) 0xFFFFFFFF.toInt() else 0x99BFBFBF.toInt()) else if (on) 0xFFF7E3A8.toInt() else 0xB3E9C46A.toInt()
         c.drawText(if (on) "VPN ON" else "VPN OFF", width / 2f, side + labelH - 3f * d, text)
     }
 }

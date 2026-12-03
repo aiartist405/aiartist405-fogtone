@@ -51,19 +51,21 @@ object Vpn {
     }
 
     /** The brushed gold disc, lit and glowing when on, dimmer when off. */
-    fun button(ctx: Context, on: Boolean, finish: String): Bitmap {
+    fun button(ctx: Context, on: Boolean, finish: String, black: Boolean = false): Bitmap {
         val size = (ctx.resources.displayMetrics.density * 120).toInt()
         val b = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val c = Canvas(b)
         val cx = size / 2f
-        val pal = LockScene.palette(finish) // deep, mid, light
+        // Black: the same brushed metal, in graphite.
+        val pal = if (black) intArrayOf(0xFF050505.toInt(), 0xFF262626.toInt(), 0xFF6E6E6E.toInt()) else LockScene.palette(finish) // deep, mid, light
         val r = size * 0.4f
         val p = Paint(Paint.ANTI_ALIAS_FLAG)
         fun dim(col: Int) = if (on) col else LockScene.mix(col, 0xFF000000.toInt(), 0.38f)
 
         // Glow when connected; a soft shadow either way.
         if (on) {
-            p.shader = RadialGradient(cx, cx, size / 2f, intArrayOf(LockScene.alpha(pal[2], 0.55f), LockScene.alpha(pal[1], 0.18f), 0x00000000), floatArrayOf(0.55f, 0.8f, 1f), Shader.TileMode.CLAMP)
+            val gl = if (black) 0xFFBFBFBF.toInt() else pal[2]
+            p.shader = RadialGradient(cx, cx, size / 2f, intArrayOf(LockScene.alpha(gl, if (black) 0.35f else 0.55f), LockScene.alpha(gl, 0.12f), 0x00000000), floatArrayOf(0.55f, 0.8f, 1f), Shader.TileMode.CLAMP)
             c.drawCircle(cx, cx, size / 2f, p)
         }
         p.shader = null
@@ -108,7 +110,7 @@ object Vpn {
         } else {
             // Off: dark, engraved into the gold, with a light lip below.
             drawGlyph(0x55FFFFFF, size * 0.008f)
-            drawGlyph(0xFF1A130A.toInt(), 0f)
+            drawGlyph(if (black) 0xFF020202.toInt() else 0xFF1A130A.toInt(), 0f)
         }
         return b
     }

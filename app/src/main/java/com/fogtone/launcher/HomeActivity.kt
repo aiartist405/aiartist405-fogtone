@@ -207,7 +207,10 @@ class HomeActivity : Activity() {
         try {
             getSystemService(android.net.ConnectivityManager::class.java).registerDefaultNetworkCallback(object : android.net.ConnectivityManager.NetworkCallback() {
                 override fun onCapabilitiesChanged(n: android.net.Network, caps: android.net.NetworkCapabilities) { Vpn.refresh(applicationContext) }
-                override fun onLost(n: android.net.Network) { Vpn.refresh(applicationContext) }
+                override fun onLost(n: android.net.Network) {
+                    Vpn.refresh(applicationContext)
+                    if (inPrivate) ui.postDelayed({ if (inPrivate) PowerSkin.ensureOn(this@HomeActivity) }, 2500)
+                }
             })
         } catch (e: Exception) { }
 
@@ -340,6 +343,8 @@ class HomeActivity : Activity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        // Home always brings you back to the main screens.
+        if (inPrivate) leavePrivate()
         // Pressing Home while already home closes whatever is open.
         newsPage.closeReader(animate = false)
         if (drawerOpen) closeDrawer()
@@ -350,6 +355,7 @@ class HomeActivity : Activity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
+        if (inPrivate) { privateSpace?.handleBack(); return }
         // A home screen never closes itself; Back only closes overlays.
         when {
             newsPage.handleBack() -> Unit
@@ -636,6 +642,7 @@ class HomeActivity : Activity() {
         drawer.setPadding(dp(16), insetTop + dp(12), dp(16), maxOf(insetBottom, insetIme))
         widgetScreens.setInsets(insetTop, insetBottom)
         if (::cornerScreen.isInitialized) cornerScreen.setInsets(insetTop, insetBottom)
+        if (inPrivate) privateSpace?.setInsets(insetTop, insetBottom)
         appsButton.place()
         newsPage.setInsets(insetTop, insetBottom)
         sectionsPage.setInsets(insetTop, insetBottom)
@@ -822,7 +829,7 @@ class HomeActivity : Activity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if ((listOf(widgets) + widgetScreens.areas + cornerScreen.areas).any { it.onResult(requestCode, resultCode, data) }) return
+        if ((listOf(widgets) + widgetScreens.areas + cornerScreen.areas + (privateSpace?.areas ?: emptyList())).any { it.onResult(requestCode, resultCode, data) }) return
         if (requestCode == REQ_LOCK && resultCode == RESULT_OK) {
             val uri = data?.data ?: return
             val (w, h) = screenSize()
@@ -1297,7 +1304,7 @@ class HomeActivity : Activity() {
 
     /** The icon layer of the screen on show right now (null on news, my apps, Asda or with a panel open). */
     private fun visibleIconLayer(): ScreenIcons? {
-        if (!::homeIcons.isInitialized || pager.current != 1 || drawerOpen) return null
+        if (!::homeIcons.isInitialized || inPrivate || pager.current != 1 || drawerOpen) return null
         if (panel?.view?.visibility == View.VISIBLE) return null
         return when {
             cornerScreen.isOpen -> cornerScreen.currentIcons()
@@ -1322,6 +1329,8 @@ class HomeActivity : Activity() {
     private val icLong = Runnable { startIconDrag() }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (inPrivate) return super.dispatchTouchEvent(ev)
+        tripleTap(ev)
         if (icDrag) { iconDragTouch(ev); return true }
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
@@ -1476,6 +1485,71 @@ class HomeActivity : Activity() {
             g.animate().alpha(0f).setDuration(120).withEndAction { root.removeView(g) }.start()
         }, if (widgetScreens.isAnimating() || cornerScreen.isAnimating()) 320L else 0L)
     }
+
+    // ---------------------------------------------------------------- the other screens
+
+    private var privateSpace: PrivateSpace? = null
+    var inPrivate = false
+        private set
+    private var tapDownAt = 0L
+    private var tapDownX = 0f
+    private var tapDownY = 0f
+    private var tapCount = 0
+    private var lastTapUp = 0L
+    private var firstTapX = 0f
+    private var firstTapY = 0f
+
+    /** Three quick taps on a blank part of a main screen. */
+    private fun tripleTap(ev: MotionEvent) {
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> { tapDownAt = ev.eventTime; tapDownX = ev.rawX; tapDownY = ev.rawY }
+            MotionEvent.ACTION_POINTER_DOWN -> tapCount = 0
+            MotionEvent.ACTION_UP -> {
+                val quick = ev.eventTime - tapDownAt < 260
+                val still = Math.hypot((ev.rawX - tapDownX).toDouble(), (ev.rawY - tapDownY).toDouble()) < ViewConfiguration.get(this).scaledTouchSlop
+                val layer = visibleIconLayer()
+                val blank = layer != null && layer.iconAt(ev.rawX, ev.rawY) < 0 &&
+                    (listOf(widgets) + widgetScreens.areas + cornerScreen.areas).none { it.isOnWidget(ev.rawX, ev.rawY) }
+                if (!quick || !still || !blank) { tapCount = 0; return }
+                val near = Math.hypot((ev.rawX - firstTapX).toDouble(), (ev.rawY - firstTapY).toDouble()) < dp(70)
+                if (tapCount > 0 && ev.eventTime - lastTapUp < 380 && near) tapCount++
+                else { tapCount = 1; firstTapX = ev.rawX; firstTapY = ev.rawY }
+                lastTapUp = ev.eventTime
+                if (tapCount >= 3) { tapCount = 0; ui.post { enterPrivate() } }
+            }
+            MotionEvent.ACTION_CANCEL -> tapCount = 0
+        }
+    }
+
+    private fun enterPrivate() {
+        if (inPrivate) return
+        inPrivate = true
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) // no screenshots or app-switcher preview
+        val ps = privateSpace ?: PrivateSpace(this, prefs, widgetHost).also {
+            privateSpace = it
+            root.addView(it, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        }
+        ps.bringToFront()
+        ps.setInsets(insetTop, insetBottom)
+        ps.open()
+        root.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        setLightStatusBar(false)
+        // The VPN is always on in here.
+        for (d in longArrayOf(900, 4000, 16_000)) ui.postDelayed({ if (inPrivate) PowerSkin.ensureOn(this) }, d)
+    }
+
+    fun leavePrivate() {
+        if (!inPrivate) return
+        inPrivate = false
+        privateSpace?.close()
+        window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        updateStatusBar()
+    }
+
+    fun appKeysFor(pkgs: List<String>): List<String> =
+        pkgs.mapNotNull { pk -> apps.firstOrNull { it.component.packageName == pk }?.key }
+
+    fun allApps(): List<AppEntry> = apps.sortedBy { it.label.lowercase() }
 
     private fun chooseSlotFor(e: AppEntry) {
         val main = List(AppRepo.DOCK_SIZE) { i -> "Dock · Slot ${i + 1}  ·  ${dockSlots[i]?.label ?: "empty"}" }
@@ -1713,6 +1787,7 @@ class HomeActivity : Activity() {
     fun setPagerLocked(locked: Boolean) { pager.blockHorizontal = locked }
 
     private fun updateStatusBar() {
+        if (inPrivate) { setLightStatusBar(false); return }
         val onHome = !::pager.isInitialized || pager.current == 1
         val screensOpen = (::widgetScreens.isInitialized && widgetScreens.offset > root.height / 2f) ||
             (::cornerScreen.isInitialized && cornerScreen.offset > root.height / 2f)
