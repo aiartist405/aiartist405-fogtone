@@ -69,8 +69,11 @@ object TrainTimes {
         val a = from(p); val b = to(p)
         val out = JSONObject()
         for ((dir, pair) in listOf("a" to (a to b), "b" to (b to a))) {
-            val r = board(p, key, pair.first, pair.second) ?: return "Couldn't reach National Rail"
+            val off = offsetTo(time(p, if (dir == "a") TIME_A else TIME_B))?.coerceIn(-120, 119)
+            val r = board(p, key, pair.first, pair.second, off) ?: return "Couldn't reach National Rail"
             if (r.has("error")) return r.getString("error")
+            rememberName(p, pair.first, r.optString("locationName"))
+            rememberName(p, pair.second, r.optString("filterLocationName"))
             out.put(dir, r)
         }
         out.put("time", System.currentTimeMillis())
@@ -78,12 +81,12 @@ object TrainTimes {
         return null
     }
 
-    private fun board(p: SharedPreferences, key: String, from: String, to: String): JSONObject? {
+    private fun board(p: SharedPreferences, key: String, from: String, to: String, offset: Int? = null): JSONObject? {
         val known = p.getString(BASE, null)
         val tryBases = if (known != null) listOf(known) + bases.filter { it != known } else bases
         for (base in tryBases) {
             try {
-                val c = URL("$base/GetDepartureBoard/$from?numRows=4&filterCrs=$to&filterType=to").openConnection() as HttpURLConnection
+                val c = URL("$base/GetDepartureBoard/$from?numRows=4&filterCrs=$to&filterType=to" + (if (offset != null) "&timeOffset=$offset&timeWindow=120" else "")).openConnection() as HttpURLConnection
                 c.connectTimeout = 10_000; c.readTimeout = 10_000
                 c.setRequestProperty("x-apikey", key)
                 c.setRequestProperty("User-Agent", "Fogtone")
@@ -146,64 +149,276 @@ object TrainTimes {
         val ids = m.getAppWidgetIds(ComponentName(ctx, TrainTimesWidget::class.java))
         if (ids.isEmpty()) return
         val p = prefs(ctx)
-        val v = RemoteViews(ctx.packageName, R.layout.widget_trains)
-        val a = from(p); val b = to(p)
-        v.setTextViewText(R.id.t_title, "${name(a)} ⇄ ${name(b)}")
-        v.setTextViewText(R.id.t_label_a, "TO ${name(b).uppercase()}")
-        v.setTextViewText(R.id.t_label_b, "TO ${name(a).uppercase()}")
-        val data = p.getString(DATA, null)?.let { try { JSONObject(it) } catch (e: Exception) { null } }
-        val err = p.getString("train_err", null)
         val noKey = p.getString(KEY, null).isNullOrBlank()
-
-        val rows = listOf(
-            Triple("a", intArrayOf(R.id.t_a0, R.id.t_a0_time, R.id.t_a0_status, R.id.t_a0_plat), 0),
-            Triple("a", intArrayOf(R.id.t_a1, R.id.t_a1_time, R.id.t_a1_status, R.id.t_a1_plat), 1),
-            Triple("b", intArrayOf(R.id.t_b0, R.id.t_b0_time, R.id.t_b0_status, R.id.t_b0_plat), 0),
-            Triple("b", intArrayOf(R.id.t_b1, R.id.t_b1_time, R.id.t_b1_status, R.id.t_b1_plat), 1)
-        )
-        for ((dir, ids4, i) in rows) {
-            val t = trains(data?.optJSONObject(dir)).getOrNull(i)
-            if (t == null) {
-                v.setTextViewText(ids4[1], if (i == 0) "--:--" else "")
-                v.setTextViewText(ids4[2], if (i == 0 && data != null && !noKey) "No direct trains soon" else "")
-                v.setTextViewText(ids4[3], "")
-                continue
-            }
-            v.setTextViewText(ids4[1], t.std)
-            val (status, colour) = when {
-                t.cancelled -> "Cancelled" to 0xFFE89A84.toInt()
-                t.etd.equals("On time", true) -> {
-                    val mins = minutesUntil(t.std)
-                    (if (mins != null && mins >= 0) "On time · ${if (mins == 0) "now" else "$mins min"}" else "On time") to 0xFFE9C46A.toInt()
-                }
-                t.etd.matches(Regex("\\d\\d:\\d\\d")) -> {
-                    val mins = minutesUntil(t.etd)
-                    ("Expected ${t.etd}" + if (mins != null && mins >= 0) " · $mins min" else "") to 0xFFF2B865.toInt()
-                }
-                else -> t.etd to 0xFFF2B865.toInt() // "Delayed"
-            }
-            v.setTextViewText(ids4[2], status)
-            v.setTextColor(ids4[2], colour)
-            v.setTextViewText(ids4[3], if (t.platform.isNotBlank()) "Plat ${t.platform}" else "")
-        }
-
-        val updated = data?.optLong("time") ?: 0L
-        v.setTextViewText(R.id.t_updated, if (updated > 0) "LIVE · " + SimpleDateFormat("HH:mm", Locale.UK).format(Date(updated)) else "LIVE")
-        val note = when {
-            noKey -> "Tap to add your free National Rail key"
-            err != null -> "$err · tap to try again"
-            else -> null
-        }
-        v.setViewVisibility(R.id.t_note, if (note != null) View.VISIBLE else View.GONE)
-        v.setTextViewText(R.id.t_note, note ?: "")
-
-        // Tap: refresh now (or set up the key first). Long-press for Fogtone's widget menu still works.
+        // Tap: the journey sheet (stations, times, refresh).
         val tap = PendingIntent.getActivity(
-            ctx, 501, Intent(ctx, TrainSetupActivity::class.java).putExtra("refresh", !noKey).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            ctx, 501, Intent(ctx, TrainSetupActivity::class.java).putExtra("sheet", true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        v.setOnClickPendingIntent(R.id.t_root, tap)
-        for (id in ids) m.updateAppWidget(id, v)
+        for (id in ids) {
+            val (wDp, hDp) = sizeDp(m, id)
+            val v = RemoteViews(ctx.packageName, R.layout.widget_trains)
+            try { v.setImageViewBitmap(R.id.t_img, TrainBoardArt.draw(ctx, p, wDp, hDp, noKey)) } catch (e: Throwable) { }
+            v.setOnClickPendingIntent(R.id.t_root, tap)
+            m.updateAppWidget(id, v)
+        }
+    }
+
+    private fun sizeDp(m: AppWidgetManager, id: Int): Pair<Float, Float> {
+        val o = m.getAppWidgetOptions(id)
+        if (android.os.Build.VERSION.SDK_INT >= 31) {
+            @Suppress("DEPRECATION")
+            val sizes = o.getParcelableArrayList<android.util.SizeF>(AppWidgetManager.OPTION_APPWIDGET_SIZES)
+            sizes?.firstOrNull()?.let { if (it.width > 50 && it.height > 50) return it.width to it.height }
+        }
+        val w = o.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0)
+        val h = o.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 0)
+        return (if (w > 50) w.toFloat() else 360f) to (if (h > 50) h.toFloat() else 270f)
+    }
+
+    // ── chosen times ("" = now). Live data reaches up to 2 hours ahead.
+    const val TIME_A = "train_time_a"
+    const val TIME_B = "train_time_b"
+    fun time(p: SharedPreferences, k: String) = p.getString(k, "") ?: ""
+    /** Minutes from now to HH:mm (today, or tomorrow if it's already gone by over an hour). */
+    fun offsetTo(hhmm: String): Int? {
+        if (hhmm.isBlank()) return null
+        var d = minutesUntil(hhmm) ?: return null
+        if (d < -60) d += 1440
+        return d
+    }
+
+    fun rememberName(p: SharedPreferences, crs: String, name: String?) {
+        if (!name.isNullOrBlank() && NAMES[crs] == null) p.edit().putString("train_name_$crs", name).apply()
+    }
+    fun name(p: SharedPreferences, crs: String) = NAMES[crs] ?: p.getString("train_name_$crs", null) ?: crs
+
+    /** Stations to pick from (you can also type any station's 3-letter code). */
+    val PICK = listOf(
+        "DEW" to "Dewsbury", "LDS" to "Leeds", "BTL" to "Batley", "MIR" to "Mirfield", "RVN" to "Ravensthorpe",
+        "HUD" to "Huddersfield", "MLY" to "Morley", "CTL" to "Cottingley", "WKF" to "Wakefield Westgate", "WKK" to "Wakefield Kirkgate",
+        "BDI" to "Bradford Interchange", "HFX" to "Halifax", "YRK" to "York", "SHF" to "Sheffield", "MAN" to "Manchester Piccadilly",
+        "MCV" to "Manchester Victoria", "MIA" to "Manchester Airport", "LIV" to "Liverpool Lime Street", "NCL" to "Newcastle",
+        "EDB" to "Edinburgh", "KGX" to "London King's Cross", "HGT" to "Harrogate", "SKI" to "Skipton", "HUL" to "Hull"
+    )
+}
+
+/** Draws the board: a gold heads-up display, like flight info on a plane window. */
+object TrainBoardArt {
+    private const val GOLD = 0xFFE9C46A.toInt()
+    private const val GOLD_HI = 0xFFFBE7B0.toInt()
+    private const val GOLD_DIM = 0xB3D9B76A.toInt()
+    private const val INK = 0xFFF6EBD0.toInt()
+    private const val MUTED = 0x99F4EAD2.toInt()
+    private const val WARN = 0xFFF2A86B.toInt()
+
+    fun draw(ctx: Context, p: SharedPreferences, wDp: Float, hDp: Float, noKey: Boolean): android.graphics.Bitmap {
+        val dm = ctx.resources.displayMetrics
+        val k = dm.density.coerceAtMost(2.6f)
+        val W = wDp * k; val H = hDp * k
+        val bmp = android.graphics.Bitmap.createBitmap(W.toInt().coerceAtLeast(10), H.toInt().coerceAtLeast(10), android.graphics.Bitmap.Config.ARGB_8888)
+        val c = android.graphics.Canvas(bmp)
+        fun d(v: Float) = v * k
+        val cond = Typeface.create("sans-serif-condensed", Typeface.NORMAL)
+        val condB = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+        val pt = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        fun text(t: String, x: Float, y: Float, size: Float, col: Int, bold: Boolean = false, spacing: Float = 0.06f,
+                 align: android.graphics.Paint.Align = android.graphics.Paint.Align.LEFT, glow: Boolean = false, maxW: Float = 0f) {
+            pt.reset(); pt.isAntiAlias = true
+            pt.typeface = if (bold) condB else cond
+            pt.textSize = d(size); pt.color = col; pt.letterSpacing = spacing; pt.textAlign = align
+            var s = t
+            if (maxW > 0) while (s.length > 3 && pt.measureText(s) > maxW) s = s.dropLast(2) + "…"
+            if (glow) pt.setShadowLayer(d(6f), 0f, 0f, 0x99E9C46A.toInt())
+            c.drawText(s, x, y, pt)
+            pt.clearShadowLayer()
+        }
+        val stroke = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { style = android.graphics.Paint.Style.STROKE }
+
+        // ── glass panel
+        val r = d(22f)
+        val panel = android.graphics.RectF(0f, 0f, W, H)
+        pt.reset(); pt.isAntiAlias = true
+        pt.shader = android.graphics.LinearGradient(0f, 0f, W, H, intArrayOf(0xEB0C0B09.toInt(), 0xE6141109.toInt(), 0xEB070706.toInt()), null, android.graphics.Shader.TileMode.CLAMP)
+        c.drawRoundRect(panel, r, r, pt)
+        // warm glow from the top right, like sun through the window
+        pt.shader = android.graphics.RadialGradient(W * 0.88f, H * 0.05f, W * 0.7f, intArrayOf(0x40E9C46A, 0x00E9C46A), null, android.graphics.Shader.TileMode.CLAMP)
+        c.drawRoundRect(panel, r, r, pt)
+        pt.shader = null
+        // faint scan lines
+        pt.color = 0x08FFFFFF
+        var yy = d(3f); while (yy < H) { c.drawRect(d(8f), yy, W - d(8f), yy + 1f, pt); yy += d(4f) }
+        stroke.strokeWidth = d(1f); stroke.color = 0x59E9C46A
+        c.drawRoundRect(android.graphics.RectF(d(0.5f), d(0.5f), W - d(0.5f), H - d(0.5f)), r, r, stroke)
+
+        val pad = d(14f)
+        val a = TrainTimes.from(p); val b = TrainTimes.to(p)
+        val nameA = TrainTimes.name(p, a); val nameB = TrainTimes.name(p, b)
+        val data = p.getString("train_data", null)?.let { try { JSONObject(it) } catch (e: Exception) { null } }
+        val err = p.getString("train_err", null)
+        val updated = data?.optLong("time") ?: 0L
+        val hhmm = SimpleDateFormat("HH:mm", Locale.UK)
+
+        // ── header: JOURNEY OVERVIEW / DEWSBURY ⇄ LEEDS
+        val headH = d(46f)
+        hudBox(c, android.graphics.RectF(pad, pad, W - pad, pad + headH), d(9f), k, strong = false)
+        val ic = d(13f)
+        val icx = pad + d(22f); val icy = pad + headH / 2
+        stroke.color = GOLD_DIM; stroke.strokeWidth = d(1.2f)
+        c.drawCircle(icx, icy, ic, stroke)
+        ctx.getDrawable(R.drawable.sym_train)?.let { dr ->
+            dr.setTint(GOLD); val s2 = d(9f).toInt()
+            dr.setBounds((icx - s2).toInt(), (icy - s2).toInt(), (icx + s2).toInt(), (icy + s2).toInt()); dr.draw(c)
+        }
+        val tx = icx + ic + d(10f)
+        text("JOURNEY OVERVIEW", tx, pad + d(17f), 8.5f, GOLD_DIM, spacing = 0.16f)
+        text("${nameA.uppercase()}  ⇄  ${nameB.uppercase()}", tx, pad + d(35f), 15f, GOLD_HI, bold = true, spacing = 0.05f, glow = true, maxW = W - pad - tx - d(64f))
+        val live = if (updated > 0) "LIVE · ${hhmm.format(Date(updated))}" else "LIVE"
+        pt.reset(); pt.isAntiAlias = true; pt.color = if (err == null && !noKey) 0xFF8FE3A0.toInt() else WARN
+        pt.setShadowLayer(d(4f), 0f, 0f, pt.color)
+        c.drawCircle(W - pad - d(12f) - textW(live, 8.5f, k, cond, 0.12f) - d(7f), pad + d(16f), d(2.6f), pt)
+        text(live, W - pad - d(12f), pad + d(19f), 8.5f, GOLD_DIM, spacing = 0.12f, align = android.graphics.Paint.Align.RIGHT)
+        text("WEST YORKSHIRE RAIL", W - pad - d(12f), pad + d(35f), 8f, 0x66E9C46A, spacing = 0.14f, align = android.graphics.Paint.Align.RIGHT)
+
+        // ── route: two glowing pins joined by a dashed arc
+        val routeY = pad + headH + d(22f)
+        val px1 = pad + d(18f); val px2 = W - pad - d(18f)
+        val arc = android.graphics.Path().apply { moveTo(px1, routeY + d(4f)); quadTo((px1 + px2) / 2, routeY - d(14f), px2, routeY + d(4f)) }
+        stroke.color = 0x55E9C46A; stroke.strokeWidth = d(5f); stroke.maskFilter = android.graphics.BlurMaskFilter(d(5f), android.graphics.BlurMaskFilter.Blur.NORMAL)
+        c.drawPath(arc, stroke); stroke.maskFilter = null
+        stroke.color = GOLD; stroke.strokeWidth = d(1.4f); stroke.pathEffect = android.graphics.DashPathEffect(floatArrayOf(d(5f), d(4f)), 0f)
+        c.drawPath(arc, stroke); stroke.pathEffect = null
+        pin(c, px1, routeY + d(4f), k); pin(c, px2, routeY + d(4f), k)
+        text(a, px1 + d(11f), routeY + d(16f), 9f, GOLD_DIM, bold = true, spacing = 0.12f)
+        text(b, px2 - d(11f), routeY + d(16f), 9f, GOLD_DIM, bold = true, spacing = 0.12f, align = android.graphics.Paint.Align.RIGHT)
+
+        // ── two cards: OUTBOUND and RETURN, next two trains each
+        val barH = d(30f)
+        val cardTop = routeY + d(26f)
+        val cardBot = H - pad - barH - d(8f)
+        val gap = d(10f)
+        val cw = (W - pad * 2 - gap) / 2
+        val tA = TrainTimes.time(p, TrainTimes.TIME_A); val tB = TrainTimes.time(p, TrainTimes.TIME_B)
+        card(c, k, android.graphics.RectF(pad, cardTop, pad + cw, cardBot), "OUTBOUND", "$a → $b", if (tA.isBlank()) "NEXT TRAINS" else "FROM $tA",
+            TrainTimes.trains(data?.optJSONObject("a")), data != null && !noKey, ::text)
+        card(c, k, android.graphics.RectF(pad + cw + gap, cardTop, W - pad, cardBot), "RETURN", "$b → $a", if (tB.isBlank()) "NEXT TRAINS" else "FROM $tB",
+            TrainTimes.trains(data?.optJSONObject("b")), data != null && !noKey, ::text)
+
+        // ── status bar with a glowing progress line to the next departure
+        val bar = android.graphics.RectF(pad + d(16f), H - pad - barH, W - pad - d(16f), H - pad)
+        hudBox(c, bar, d(8f), k, strong = true)
+        val first = TrainTimes.trains(data?.optJSONObject("a")).firstOrNull()
+        val mins = first?.let { TrainTimes.minutesUntil(if (it.etd.matches(Regex("\\d\\d:\\d\\d"))) it.etd else it.std) }
+        val msg = when {
+            noKey -> "TAP TO ADD YOUR FREE NATIONAL RAIL KEY"
+            err != null -> err.uppercase() + " · TAP TO RETRY"
+            first == null -> "NO DIRECT TRAINS SHOWING · TAP TO CHANGE"
+            first.cancelled -> "NEXT TO ${nameB.uppercase()} CANCELLED"
+            mins != null && mins >= 0 -> "NEXT TO ${nameB.uppercase()} · ${if (mins == 0) "DEPARTING NOW" else "$mins MIN"}"
+            else -> "NEXT TO ${nameB.uppercase()} · ${first.std}"
+        }
+        ctx.getDrawable(R.drawable.sym_train)?.let { dr ->
+            dr.setTint(GOLD); val s2 = d(6.5f).toInt(); val cx = (bar.left + d(16f)).toInt(); val cy = (bar.top + d(12f)).toInt()
+            dr.setBounds(cx - s2, cy - s2, cx + s2, cy + s2); dr.draw(c)
+        }
+        text(msg, bar.left + d(30f), bar.top + d(15.5f), 8.8f, if (noKey || err != null) WARN else GOLD_HI, bold = true, spacing = 0.12f, maxW = bar.width() - d(40f))
+        val frac = if (mins == null) 0.15f else (1f - mins.coerceIn(0, 30) / 30f).coerceIn(0.06f, 1f)
+        val ly = bar.bottom - d(7f)
+        pt.reset(); pt.isAntiAlias = true; pt.color = 0x33E9C46A; pt.strokeWidth = d(2f)
+        c.drawLine(bar.left + d(30f), ly, bar.right - d(14f), ly, pt)
+        pt.shader = android.graphics.LinearGradient(bar.left + d(30f), 0f, bar.right, 0f, intArrayOf(0x66E9C46A, GOLD_HI), null, android.graphics.Shader.TileMode.CLAMP)
+        pt.setShadowLayer(d(4f), 0f, 0f, GOLD)
+        val ex = bar.left + d(30f) + (bar.right - d(14f) - bar.left - d(30f)) * frac
+        c.drawLine(bar.left + d(30f), ly, ex, ly, pt)
+        pt.shader = null; pt.color = GOLD_HI
+        c.drawCircle(ex, ly, d(2.2f), pt)
+        return bmp
+    }
+
+    private fun textW(t: String, size: Float, k: Float, tf: Typeface, sp: Float): Float {
+        val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { typeface = tf; textSize = size * k; letterSpacing = sp }
+        return p.measureText(t)
+    }
+
+    /** Panel with cut corners and gold edges, like the HUD boxes. */
+    private fun hudBox(c: android.graphics.Canvas, r: android.graphics.RectF, cut: Float, k: Float, strong: Boolean) {
+        val path = android.graphics.Path().apply {
+            moveTo(r.left + cut, r.top); lineTo(r.right, r.top); lineTo(r.right, r.bottom - cut)
+            lineTo(r.right - cut, r.bottom); lineTo(r.left, r.bottom); lineTo(r.left, r.top + cut); close()
+        }
+        val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        p.shader = android.graphics.LinearGradient(0f, r.top, 0f, r.bottom, intArrayOf(0x40000000, 0x66000000), null, android.graphics.Shader.TileMode.CLAMP)
+        c.drawPath(path, p); p.shader = null
+        p.style = android.graphics.Paint.Style.STROKE; p.strokeWidth = k * 1f
+        p.color = if (strong) 0x8CE9C46A.toInt() else 0x59E9C46A
+        c.drawPath(path, p)
+        // bright brackets on two corners
+        p.color = GOLD; p.strokeWidth = k * 1.6f
+        p.setShadowLayer(k * 3f, 0f, 0f, 0x99E9C46A.toInt())
+        val L = k * 10f
+        c.drawLine(r.right - L, r.top, r.right, r.top, p); c.drawLine(r.right, r.top, r.right, r.top + L, p)
+        c.drawLine(r.left, r.bottom - L, r.left, r.bottom, p); c.drawLine(r.left, r.bottom, r.left + L, r.bottom, p)
+    }
+
+    private fun pin(c: android.graphics.Canvas, x: Float, y: Float, k: Float) {
+        val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        p.color = 0x66E9C46A; p.maskFilter = android.graphics.BlurMaskFilter(k * 7f, android.graphics.BlurMaskFilter.Blur.NORMAL)
+        c.drawCircle(x, y, k * 8f, p); p.maskFilter = null
+        p.color = GOLD_HI; c.drawCircle(x, y, k * 4.2f, p)
+        p.style = android.graphics.Paint.Style.STROKE; p.strokeWidth = k * 1.3f; p.color = GOLD
+        c.drawCircle(x, y, k * 7.5f, p)
+    }
+
+    private fun card(
+        c: android.graphics.Canvas, k: Float, r: android.graphics.RectF, label: String, route: String, sub: String,
+        trains: List<TrainTimes.Train>, loaded: Boolean,
+        text: (String, Float, Float, Float, Int, Boolean, Float, android.graphics.Paint.Align, Boolean, Float) -> Unit
+    ) {
+        fun d(v: Float) = v * k
+        hudBox(c, r, d(10f), k, strong = false)
+        val x = r.left + d(11f)
+        val L = android.graphics.Paint.Align.LEFT; val R = android.graphics.Paint.Align.RIGHT
+        text(label, x, r.top + d(16f), 8.5f, GOLD_DIM, false, 0.16f, L, false, 0f)
+        text(sub, r.right - d(10f), r.top + d(16f), 7.5f, 0x80E9C46A.toInt(), false, 0.1f, R, false, 0f)
+        text(route, x, r.top + d(33f), 14f, GOLD_HI, true, 0.06f, L, true, r.width() - d(20f))
+        // dashed divider
+        val dv = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0x4DE9C46A; strokeWidth = k; pathEffect = android.graphics.DashPathEffect(floatArrayOf(d(3f), d(3f)), 0f)
+        }
+        val top = r.top + d(42f)
+        c.drawLine(x, top, r.right - d(11f), top, dv)
+        val rowH = (r.bottom - top - d(6f)) / 2
+        val big = (rowH / k * 0.42f).coerceIn(14f, 24f)
+        for (i in 0 until 2) {
+            val y0 = top + rowH * i
+            val t = trains.getOrNull(i)
+            val base = y0 + rowH * 0.5f + d(big * 0.36f)
+            if (t == null) {
+                if (i == 0) {
+                    text("--:--", x, base, big, 0x66E9C46A, true, 0.04f, L, false, 0f)
+                    text(if (loaded) "NO DIRECT TRAINS" else "WAITING FOR DATA", x, base + d(13f), 7.5f, MUTED, false, 0.12f, L, false, 0f)
+                }
+                continue
+            }
+            text(t.std, x, base, big, if (t.cancelled) 0x80E9C46A.toInt() else GOLD_HI, true, 0.04f, L, !t.cancelled, 0f)
+            val mins = TrainTimes.minutesUntil(if (t.etd.matches(Regex("\\d\\d:\\d\\d"))) t.etd else t.std)
+            val (status, col) = when {
+                t.cancelled -> "CANCELLED" to WARN
+                t.etd.equals("On time", true) -> "ON TIME" to GOLD
+                t.etd.matches(Regex("\\d\\d:\\d\\d")) -> "EXP ${t.etd}" to WARN
+                else -> t.etd.uppercase() to WARN
+            }
+            text(status, r.right - d(10f), base - d(big * 0.5f), 8f, col, true, 0.1f, R, false, 0f)
+            val sub2 = listOfNotNull(
+                if (!t.cancelled && mins != null && mins >= 0) (if (mins == 0) "NOW" else "$mins MIN") else null,
+                if (t.platform.isNotBlank()) "PLAT ${t.platform}" else null
+            ).joinToString(" · ")
+            text(sub2, r.right - d(10f), base + d(2f), 8f, MUTED, false, 0.1f, R, false, 0f)
+            if (i == 0) {
+                val dl = android.graphics.Paint().apply { color = 0x26E9C46A; strokeWidth = k }
+                c.drawLine(x, y0 + rowH, r.right - d(11f), y0 + rowH, dl)
+            }
+        }
     }
 }
 
@@ -213,6 +428,7 @@ class TrainTimesWidget : AppWidgetProvider() {
         TrainTimes.refresh(ctx)
         TrainTimes.schedule(ctx)
     }
+    override fun onAppWidgetOptionsChanged(ctx: Context, m: AppWidgetManager, id: Int, o: Bundle) = TrainTimes.render(ctx)
     override fun onEnabled(ctx: Context) = TrainTimes.schedule(ctx)
     override fun onDisabled(ctx: Context) = TrainTimes.schedule(ctx)
 }
@@ -232,46 +448,96 @@ class TrainTimesTick : BroadcastReceiver() {
     }
 }
 
-/** Tapping the widget: refresh, or (first time / long-pressed settings) add your key and stations. */
+/**
+ * Tapping the board: pick the stations (either way round), when you want to leave and come
+ * back, refresh, or add your National Rail key. Also opens when the widget is first added.
+ */
 class TrainSetupActivity : Activity() {
+    private val gold = 0xFFE9C46A.toInt()
+    private val ink = 0xFFF6EBD0.toInt()
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val p = TrainTimes.prefs(this)
-        // Opened while adding the widget (or from Widget settings): the widget is kept either way.
         val widgetId = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
         if (widgetId != AppWidgetManager.INVALID_APPWIDGET_ID) setResult(RESULT_OK, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId))
-        if (intent.getBooleanExtra("refresh", false)) {
-            TrainTimes.refresh(this, force = true)
-            android.widget.Toast.makeText(this, "Checking live trains…", android.widget.Toast.LENGTH_SHORT).show()
-            finish()
-            return
-        }
-        val d = resources.displayMetrics.density
-        fun dp(v: Int) = (v * d).toInt()
-        val gold = 0xFFF3D58B.toInt()
+
+        var from = TrainTimes.from(p); var to = TrainTimes.to(p)
+        var tA = TrainTimes.time(p, TrainTimes.TIME_A); var tB = TrainTimes.time(p, TrainTimes.TIME_B)
+        val hasKey = !p.getString(TrainTimes.KEY, null).isNullOrBlank()
+
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(18), dp(20), dp(18))
-            background = GradientDrawable().apply { setColor(0xF5161410.toInt()); cornerRadius = dp(22).toFloat(); setStroke(dp(1), 0x55F3D58B) }
+            background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(0xF5100E0A.toInt(), 0xF5070706.toInt())).apply {
+                cornerRadius = dp(22).toFloat(); setStroke(dp(1), 0x66E9C46A)
+            }
         }
-        fun label(t: String) = TextView(this).apply { text = t; setTextColor(0x99F4EAD2.toInt()); textSize = 13f; setPadding(0, dp(10), 0, dp(4)) }
-        fun field(v: String, hint: String, caps: Boolean) = EditText(this).apply {
-            setText(v); this.hint = hint
-            setTextColor(Color.WHITE); setHintTextColor(0x66FFFFFF); textSize = 16f
-            isSingleLine = true
-            inputType = if (caps) InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS else InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
-            background = GradientDrawable().apply { setColor(0xFF1E1A12.toInt()); cornerRadius = dp(12).toFloat(); setStroke(dp(1), 0x33F3D58B) }
+        fun cap(t: String) = TextView(this).apply { text = t; setTextColor(0xB3D9B76A.toInt()); textSize = 10.5f; letterSpacing = 0.16f; typeface = Typeface.create("sans-serif-condensed", Typeface.NORMAL); setPadding(0, dp(12), 0, dp(5)) }
+        fun chip(t: String, onTap: () -> Unit) = TextView(this).apply {
+            text = t; setTextColor(ink); textSize = 15f; typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD); letterSpacing = 0.04f
+            setPadding(dp(14), dp(11), dp(14), dp(11)); maxLines = 1
+            background = GradientDrawable().apply { setColor(0xFF15120C.toInt()); cornerRadius = dp(12).toFloat(); setStroke(dp(1), 0x59E9C46A) }
+            setOnClickListener { onTap() }
+        }
+
+        box.addView(TextView(this).apply { text = "JOURNEY"; setTextColor(gold); textSize = 12f; letterSpacing = 0.18f; typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD) })
+
+        // From ⇄ To
+        val row = LinearLayout(this).apply { gravity = Gravity.BOTTOM }
+        val colA = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val colB = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        lateinit var fromChip: TextView; lateinit var toChip: TextView
+        fun label(crs: String) = TrainTimes.name(p, crs)
+        colA.addView(cap("FROM"))
+        fromChip = chip(label(from)) { pickStation("From") { from = it; fromChip.text = label(it) } }; colA.addView(fromChip)
+        colB.addView(cap("TO"))
+        toChip = chip(label(to)) { pickStation("To") { to = it; toChip.text = label(it) } }; colB.addView(toChip)
+        row.addView(colA, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(TextView(this).apply {
+            text = "⇄"; setTextColor(gold); textSize = 22f; gravity = Gravity.CENTER
+            setPadding(dp(10), 0, dp(10), dp(6))
+            setOnClickListener { val x = from; from = to; to = x; fromChip.text = label(from); toChip.text = label(to) }
+        })
+        row.addView(colB, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        box.addView(row)
+
+        // Times
+        val trow = LinearLayout(this)
+        val ca = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val cb = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        fun tl(t: String) = if (t.isBlank()) "Now" else "From $t"
+        lateinit var aChip: TextView; lateinit var bChip: TextView
+        ca.addView(cap("LEAVE"))
+        aChip = chip(tl(tA)) { pickTime(tA) { tA = it; aChip.text = tl(it) } }; ca.addView(aChip)
+        cb.addView(cap("COME BACK"))
+        bChip = chip(tl(tB)) { pickTime(tB) { tB = it; bChip.text = tl(it) } }; cb.addView(bChip)
+        trow.addView(ca, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(10) })
+        trow.addView(cb, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        box.addView(trow)
+        box.addView(TextView(this).apply {
+            text = "Live times reach up to 2 hours ahead."
+            setTextColor(0x80F4EAD2.toInt()); textSize = 12f; setPadding(0, dp(6), 0, 0)
+        })
+
+        // Key
+        val keyBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = if (hasKey) View.GONE else View.VISIBLE }
+        keyBox.addView(cap("NATIONAL RAIL KEY"))
+        keyBox.addView(TextView(this).apply {
+            text = "Free from the Rail Data Marketplace: subscribe to “Live Departure Board”, then copy the Consumer key from its Specification tab. It stays on this phone."
+            setTextColor(0xCCF4EAD2.toInt()); textSize = 12.5f
+        })
+        val key = EditText(this).apply {
+            setText(p.getString(TrainTimes.KEY, "") ?: ""); hint = "Paste your Consumer key"
+            setTextColor(Color.WHITE); setHintTextColor(0x66FFFFFF); textSize = 15f; isSingleLine = true
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+            background = GradientDrawable().apply { setColor(0xFF15120C.toInt()); cornerRadius = dp(12).toFloat(); setStroke(dp(1), 0x59E9C46A) }
             setPadding(dp(12), dp(10), dp(12), dp(10))
         }
-        box.addView(TextView(this).apply { text = "TRAIN TIMES"; setTextColor(gold); textSize = 12f; letterSpacing = 0.14f; typeface = Typeface.DEFAULT_BOLD })
-        box.addView(TextView(this).apply {
-            text = "Live times come from National Rail. They need a free key: sign up at the Rail Data Marketplace, subscribe to “Live Departure Board”, then copy the Consumer key from its Specification tab. It stays on this phone."
-            setTextColor(0xFFF4EAD2.toInt()); textSize = 13f; setPadding(0, dp(8), 0, 0)
-        })
-        box.addView(TextView(this).apply {
-            text = "Get a free key ↗"
-            setTextColor(gold); textSize = 14f; typeface = Typeface.DEFAULT_BOLD
-            setPadding(0, dp(10), 0, dp(4))
+        keyBox.addView(key, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        keyBox.addView(TextView(this).apply {
+            text = "Get a free key ↗"; setTextColor(gold); textSize = 13.5f; typeface = Typeface.DEFAULT_BOLD; setPadding(0, dp(8), 0, 0)
             setOnClickListener {
                 val u = Uri.parse(TrainTimes.SIGNUP)
                 try { startActivity(Intent(Intent.ACTION_VIEW, u).setPackage("com.brave.browser")) } catch (e: Exception) {
@@ -279,38 +545,86 @@ class TrainSetupActivity : Activity() {
                 }
             }
         })
-        box.addView(label("Consumer key"))
-        val key = field(p.getString(TrainTimes.KEY, "") ?: "", "Paste your key", false)
-        box.addView(key)
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val fromCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val toCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        fromCol.addView(label("Station code"))
-        val from = field(TrainTimes.from(p), "DEW", true); fromCol.addView(from)
-        toCol.addView(label("Other station"))
-        val to = field(TrainTimes.to(p), "LDS", true); toCol.addView(to)
-        row.addView(fromCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) })
-        row.addView(toCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        box.addView(row)
-        box.addView(TextView(this).apply {
-            text = "Save"
-            setTextColor(0xFF121212.toInt()); textSize = 15f; typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
+        box.addView(keyBox)
+        if (hasKey) box.addView(TextView(this).apply {
+            text = "Change National Rail key"; setTextColor(0x99E9C46A.toInt()); textSize = 12.5f; setPadding(0, dp(12), 0, 0)
+            setOnClickListener { keyBox.visibility = View.VISIBLE; visibility = View.GONE }
+        })
+
+        // Buttons
+        val btns = LinearLayout(this)
+        btns.addView(TextView(this).apply {
+            text = "Refresh"; setTextColor(gold); textSize = 15f; typeface = Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER
             setPadding(0, dp(12), 0, dp(12))
-            background = GradientDrawable().apply { setColor(gold); cornerRadius = dp(16).toFloat() }
+            background = GradientDrawable().apply { setColor(0x00000000); cornerRadius = dp(16).toFloat(); setStroke(dp(1), 0x99E9C46A.toInt()) }
+            setOnClickListener {
+                TrainTimes.refresh(this@TrainSetupActivity, force = true)
+                android.widget.Toast.makeText(this@TrainSetupActivity, "Checking live trains…", android.widget.Toast.LENGTH_SHORT).show()
+                finish()
+            }
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(10) })
+        btns.addView(TextView(this).apply {
+            text = "Save"; setTextColor(0xFF14110A.toInt()); textSize = 15f; typeface = Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER
+            setPadding(0, dp(12), 0, dp(12))
+            background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(0xFFF6DC93.toInt(), gold, 0xFFC99A3F.toInt())).apply { cornerRadius = dp(16).toFloat() }
             setOnClickListener {
                 p.edit()
                     .putString(TrainTimes.KEY, key.text.toString().trim())
-                    .putString(TrainTimes.FROM, from.text.toString().trim().uppercase().ifEmpty { "DEW" })
-                    .putString(TrainTimes.TO, to.text.toString().trim().uppercase().ifEmpty { "LDS" })
+                    .putString(TrainTimes.FROM, from).putString(TrainTimes.TO, to)
+                    .putString(TrainTimes.TIME_A, tA).putString(TrainTimes.TIME_B, tB)
+                    .remove("train_data")
                     .apply()
+                TrainTimes.render(this@TrainSetupActivity)
                 TrainTimes.refresh(this@TrainSetupActivity, force = true)
                 TrainTimes.schedule(this@TrainSetupActivity)
                 finish()
             }
-        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(16) })
-        setContentView(box)
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        box.addView(btns, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(18) })
+
+        setContentView(android.widget.ScrollView(this).apply { addView(box) })
         window.setBackgroundDrawableResource(android.R.color.transparent)
         window.setLayout((resources.displayMetrics.widthPixels * 0.92f).toInt(), WindowManager.LayoutParams.WRAP_CONTENT)
+    }
+
+    private fun dialog() = android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+
+    private fun pickStation(title: String, done: (String) -> Unit) {
+        val p = TrainTimes.prefs(this)
+        val list = TrainTimes.PICK.map { it.second } + "Other station (3-letter code)…"
+        dialog().setTitle(title)
+            .setItems(list.toTypedArray()) { _, w ->
+                if (w < TrainTimes.PICK.size) done(TrainTimes.PICK[w].first)
+                else {
+                    val e = EditText(this).apply {
+                        hint = "e.g. KGX"; isSingleLine = true
+                        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
+                        filters = arrayOf(android.text.InputFilter.LengthFilter(3))
+                    }
+                    dialog().setTitle("Station code")
+                        .setMessage("Every station has a 3-letter code (on National Rail's website and tickets).")
+                        .setView(e)
+                        .setPositiveButton("OK") { _, _ ->
+                            val c = e.text.toString().trim().uppercase()
+                            if (c.length == 3) { p.edit().remove("train_name_$c").apply(); done(c) }
+                        }
+                        .setNegativeButton("Cancel", null).show()
+                }
+            }.show()
+    }
+
+    private fun pickTime(current: String, done: (String) -> Unit) {
+        dialog().setItems(arrayOf("Now (next trains)", "Pick a time…")) { _, w ->
+            if (w == 0) done("")
+            else {
+                val now = Calendar.getInstance()
+                val parts = current.split(":")
+                val h = parts.getOrNull(0)?.toIntOrNull() ?: now.get(Calendar.HOUR_OF_DAY)
+                val m = parts.getOrNull(1)?.toIntOrNull() ?: now.get(Calendar.MINUTE)
+                android.app.TimePickerDialog(this, android.R.style.Theme_DeviceDefault_Dialog_Alert, { _, hh, mm ->
+                    done(String.format(Locale.UK, "%02d:%02d", hh, mm))
+                }, h, m, true).show()
+            }
+        }.show()
     }
 }
