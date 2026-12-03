@@ -274,7 +274,7 @@ object TrainBoardArt {
         text("JOURNEY OVERVIEW", tx, pad + d(17f), 8.5f, GOLD_DIM, spacing = 0.16f)
         text("${nameA.uppercase()}  ⇄  ${nameB.uppercase()}", tx, pad + d(35f), 15f, GOLD_HI, bold = true, spacing = 0.05f, glow = true, maxW = W - pad - tx - d(64f))
         val live = if (updated > 0) "LIVE · ${hhmm.format(Date(updated))}" else "LIVE"
-        pt.reset(); pt.isAntiAlias = true; pt.color = if (err == null && !noKey) 0xFF8FE3A0.toInt() else WARN
+        pt.reset(); pt.isAntiAlias = true; pt.color = if (err == null && !noKey) GOLD_HI else WARN
         pt.setShadowLayer(d(4f), 0f, 0f, pt.color)
         c.drawCircle(W - pad - d(12f) - textW(live, 8.5f, k, cond, 0.12f) - d(7f), pad + d(16f), d(2.6f), pt)
         text(live, W - pad - d(12f), pad + d(19f), 8.5f, GOLD_DIM, spacing = 0.12f, align = android.graphics.Paint.Align.RIGHT)
@@ -408,12 +408,20 @@ object TrainBoardArt {
                 t.etd.matches(Regex("\\d\\d:\\d\\d")) -> "EXP ${t.etd}" to WARN
                 else -> t.etd.uppercase() to WARN
             }
-            text(status, r.right - d(10f), base - d(big * 0.5f), 8f, col, true, 0.1f, R, false, 0f)
-            val sub2 = listOfNotNull(
-                if (!t.cancelled && mins != null && mins >= 0) (if (mins == 0) "NOW" else "$mins MIN") else null,
-                if (t.platform.isNotBlank()) "PLAT ${t.platform}" else null
-            ).joinToString(" · ")
-            text(sub2, r.right - d(10f), base + d(2f), 8f, MUTED, false, 0.1f, R, false, 0f)
+            // Three lines on the right: status, time until it leaves, platform.
+            val lines = listOfNotNull(
+                Triple(status, col, true),
+                if (!t.cancelled && mins != null && mins >= 0) Triple(if (mins == 0) "LEAVING NOW" else "IN $mins MIN", INK, true) else null,
+                if (t.platform.isNotBlank()) Triple("PLATFORM ${t.platform}", MUTED, true) else null
+            )
+            val fs = (rowH / k * 0.11f).coerceIn(10f, 12.5f)
+            val lh = d(fs * 1.35f)
+            val mid = y0 + rowH * 0.5f
+            var ly = mid - lh * (lines.size - 1) / 2f + d(fs * 0.36f)
+            for ((txt, colr, bold) in lines) {
+                text(txt, r.right - d(10f), ly, fs, colr, bold, 0.08f, R, false, 0f)
+                ly += lh
+            }
             if (i == 0) {
                 val dl = android.graphics.Paint().apply { color = 0x26E9C46A; strokeWidth = k }
                 c.drawLine(x, y0 + rowH, r.right - d(11f), y0 + rowH, dl)
