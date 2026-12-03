@@ -149,19 +149,36 @@ class PrivateSpace(private val act: HomeActivity, private val prefs: SharedPrefe
     // ── the menu (only reachable in here)
 
     private fun menu(here: Scr) {
-        val items = arrayOf("Add an app here", "Add a widget here", "Add the black VPN button", "Add a screen…", "Remove a screen…", "Leave")
+        val items = arrayOf("Add an app here", "Add a widget here", "Add the black VPN button", "Background…", "Add a screen…", "Remove a screen…", "Leave")
         act.dialog().setTitle("These screens")
             .setItems(items) { _, w ->
                 when (w) {
                     0 -> pickApp(here)
                     1 -> (pages.firstOrNull { (it as? AppsPage)?.s?.id == here.id }?.area)?.pick()
                     2 -> (pages.firstOrNull { (it as? AppsPage)?.s?.id == here.id }?.area)?.addVpnButton("power_black")
-                    3 -> addScreen()
-                    4 -> removeScreen()
-                    5 -> act.leavePrivate()
+                    3 -> backgroundMenu(here)
+                    4 -> addScreen()
+                    5 -> removeScreen()
+                    6 -> act.leavePrivate()
                 }
             }.show()
     }
+
+    private fun backgroundMenu(s: Scr) {
+        act.dialog().setTitle("Background")
+            .setItems(arrayOf("Choose a photo…", "Plain black", "Darken the photo…")) { _, w ->
+                when (w) {
+                    0 -> { prefs.edit().putString("ps_bg_${s.id}", "photo").apply(); act.pickWallpaper("ps_${s.id}") }
+                    1 -> { prefs.edit().putString("ps_bg_${s.id}", "black").apply(); applyBackgrounds() }
+                    2 -> act.dialog().setTitle("Darken")
+                        .setItems(arrayOf("None", "A little", "More", "A lot")) { _, d ->
+                            prefs.edit().putInt("ps_dim_${s.id}", d).apply(); applyBackgrounds()
+                        }.show()
+                }
+            }.show()
+    }
+
+    fun applyBackgrounds() { for (p in pages) (p as? AppsPage)?.applyBackground() }
 
     private fun addScreen() {
         act.dialog().setTitle("Add a screen")
@@ -218,6 +235,15 @@ class PrivateSpace(private val act: HomeActivity, private val prefs: SharedPrefe
     private inner class AppsPage(val s: Scr) : Page {
         val root = FrameLayout(act)
         val grid = GridLayout(act).apply { columnCount = 4 }
+        val bg = ImageView(act).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
+        val shade = View(act)
+
+        fun applyBackground() {
+            val photo = if (prefs.getString("ps_bg_${s.id}", "black") == "photo") WallpaperStore.loadSlot(act, "ps_${s.id}") else null
+            bg.setImageBitmap(photo)
+            val a = when (prefs.getInt("ps_dim_${s.id}", 1)) { 0 -> 0x00; 1 -> 0x40; 2 -> 0x80; else -> 0xB8 }
+            shade.setBackgroundColor(if (photo == null) 0 else (a shl 24))
+        }
         override val area = WidgetArea(act, prefs, host, "widgets_ps_${s.id}", null)
         override val view: View get() = root
 
@@ -229,6 +255,9 @@ class PrivateSpace(private val act: HomeActivity, private val prefs: SharedPrefe
                 override fun onLongPress(e: MotionEvent) { root.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); menu(s) }
             })
             root.setOnTouchListener { _, e -> gd.onTouchEvent(e); true }
+            root.addView(bg, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+            root.addView(shade, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+            applyBackground()
             root.addView(grid, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL or Gravity.BOTTOM).apply {
                 bottomMargin = insetBottom + dp(110)
             })
@@ -272,7 +301,10 @@ class PrivateSpace(private val act: HomeActivity, private val prefs: SharedPrefe
     // ── a full-screen web page; "incognito" ones keep nothing and start fresh each time
 
     private inner class WebPage(val s: Scr, val incognito: Boolean) : Page {
+        val frame = FrameLayout(act)
         val root = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.BLACK) }
+        /** Sign-in windows a site opens (e.g. "Continue with Google") show on top, then close themselves. */
+        private val popups = ArrayList<View>()
         private var web: WebView? = null
         private var loaded = false
         @Volatile private var sideways = -1
@@ -281,7 +313,7 @@ class PrivateSpace(private val act: HomeActivity, private val prefs: SharedPrefe
         private val bar = ProgressBar(act, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100; progressDrawable.setColorFilter(GOLD, android.graphics.PorterDuff.Mode.SRC_IN)
         }
-        override val view: View get() = root
+        override val view: View get() = frame
 
         private val topSpace = View(act)
         private val bottomSpace = View(act)
@@ -299,6 +331,42 @@ class PrivateSpace(private val act: HomeActivity, private val prefs: SharedPrefe
             web = w
             root.addView(w, LinearLayout.LayoutParams(-1, 0, 1f))
             root.addView(bottomSpace, LinearLayout.LayoutParams(-1, insetBottom))
+            frame.addView(root, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        }
+
+        private fun openPopup(resultMsg: android.os.Message): Boolean {
+            val holder = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.BLACK); isClickable = true }
+            val pw = makeWeb(popup = true)
+            holder.addView(View(act), LinearLayout.LayoutParams(-1, insetTop))
+            holder.addView(TextView(act).apply {
+                text = "✕  Close"; setTextColor(GOLD); textSize = 15f; setPadding(dp(16), dp(10), dp(16), dp(10))
+                setOnClickListener { closePopup(pw) }
+            })
+            holder.addView(pw, LinearLayout.LayoutParams(-1, 0, 1f))
+            holder.addView(View(act), LinearLayout.LayoutParams(-1, insetBottom))
+            holder.tag = pw
+            frame.addView(holder, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+            popups += holder
+            val t = resultMsg.obj as WebView.WebViewTransport
+            t.webView = pw
+            resultMsg.sendToTarget()
+            return true
+        }
+
+        private fun closePopup(w: WebView) {
+            val h = popups.firstOrNull { it.tag === w } ?: return
+            popups.remove(h)
+            frame.removeView(h)
+            try { w.destroy() } catch (_: Exception) {}
+            // Back on the page you signed in from: show the result.
+            web?.postDelayed({
+                val m = web ?: return@postDelayed
+                if (m.url.isNullOrBlank() || m.url == "about:blank") m.loadUrl(s.url.ifBlank { "https://duckduckgo.com/" }) else m.reload()
+            }, 300)
+        }
+
+        private fun closePopupQuiet(h: View, w: WebView) {
+            popups.remove(h); frame.removeView(h); try { w.destroy() } catch (_: Exception) {}
         }
 
         private fun addressBar(): View {
@@ -337,7 +405,7 @@ class PrivateSpace(private val act: HomeActivity, private val prefs: SharedPrefe
         }
 
         @SuppressLint("SetJavaScriptEnabled")
-        private fun makeWeb(): WebView {
+        private fun makeWeb(popup: Boolean = false): WebView {
             val w = WebView(act)
             if (incognito && WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
                 // Its own cookie jar and storage, wiped when you leave.
@@ -353,6 +421,8 @@ class PrivateSpace(private val act: HomeActivity, private val prefs: SharedPrefe
                 loadWithOverviewMode = true
                 useWideViewPort = true
                 mediaPlaybackRequiresUserGesture = true
+                javaScriptCanOpenWindowsAutomatically = true
+                setSupportMultipleWindows(true)
                 if (incognito) { cacheMode = WebSettings.LOAD_NO_CACHE; @Suppress("DEPRECATION") saveFormData = false }
                 userAgentString = userAgentString.replace("; wv", "").replace(Regex("Version/\\S+ "), "")
             }
@@ -363,20 +433,25 @@ class PrivateSpace(private val act: HomeActivity, private val prefs: SharedPrefe
             w.setOnTouchListener { _, e -> if (e.actionMasked == MotionEvent.ACTION_DOWN) sideways = -1; false }
             w.webChromeClient = object : WebChromeClient() {
                 override fun onProgressChanged(view: WebView, p: Int) {
+                    if (popup) return
                     bar.progress = p; bar.visibility = if (p >= 100) View.INVISIBLE else View.VISIBLE
                 }
+                override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: android.os.Message): Boolean = openPopup(resultMsg)
+                override fun onCloseWindow(window: WebView) { closePopup(window) }
             }
             w.webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView, req: android.webkit.WebResourceRequest): Boolean {
                     val sch = req.url.scheme
-                    if (sch == "http" || sch == "https") return false
-                    if (!incognito) try { act.startActivity(Intent(Intent.ACTION_VIEW, req.url)) } catch (_: Exception) {}
+                    if (sch == "http" || sch == "https" || sch == "about" || sch == "blob" || sch == "data") return false
+                    // App links (e.g. "open in the Reddit app") are ignored so you stay on the page.
                     return true
                 }
                 override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
+                    if (popup) return
                     if (address?.hasFocus() == false) address?.setText(url)
                 }
                 override fun onPageFinished(view: WebView, url: String) {
+                    if (popup) return
                     view.evaluateJavascript(SIDEWAYS_JS, null)
                     if (address?.hasFocus() == false) address?.setText(url)
                     if (!incognito) CookieManager.getInstance().flush()
@@ -415,9 +490,13 @@ class PrivateSpace(private val act: HomeActivity, private val prefs: SharedPrefe
             web?.loadUrl(if (incognito) "https://duckduckgo.com/" else s.url)
         }
 
-        override fun back(): Boolean { val w = web ?: return false; if (w.canGoBack()) { w.goBack(); return true }; return false }
+        override fun back(): Boolean {
+            (popups.lastOrNull()?.tag as? WebView)?.let { p -> if (p.canGoBack()) p.goBack() else closePopup(p); return true }
+            val w = web ?: return false; if (w.canGoBack()) { w.goBack(); return true }; return false
+        }
 
         override fun ownsTouch(rawX: Float, rawY: Float, dx: Float): Boolean {
+            if (popups.isNotEmpty()) return true
             val w = web ?: return false
             val r = android.graphics.Rect()
             if (!w.getGlobalVisibleRect(r) || !r.contains(rawX.toInt(), rawY.toInt())) return false
@@ -426,6 +505,7 @@ class PrivateSpace(private val act: HomeActivity, private val prefs: SharedPrefe
         }
 
         override fun destroy() {
+            for (h in popups.toList()) (h.tag as? WebView)?.let { closePopupQuiet(h, it) }
             val w = web ?: return
             web = null
             try {

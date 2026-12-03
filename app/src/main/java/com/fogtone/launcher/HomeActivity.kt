@@ -851,7 +851,11 @@ class HomeActivity : Activity() {
             toast("Applying photo…")
             io.execute {
                 val ok = WallpaperStore.importPhoto(this, uri, (maxOf(w, h) * 1.2f).toInt(), pendingSlot)
-                ui.post { if (ok) loadWallpaper() else toast("Couldn't read that photo") }
+                ui.post {
+                    if (!ok) toast("Couldn't read that photo")
+                    else if (pendingSlot.startsWith("ps_")) privateSpace?.applyBackgrounds()
+                    else loadWallpaper()
+                }
             }
         }
     }
