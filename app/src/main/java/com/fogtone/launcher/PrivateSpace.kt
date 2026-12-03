@@ -52,6 +52,7 @@ class PrivateSpace(private val act: HomeActivity, private val prefs: SharedPrefe
         fun back(): Boolean = false
         fun destroy() {}
         fun ownsTouch(rawX: Float, rawY: Float, dx: Float): Boolean = false
+        fun applyInsets() {}
         val area: WidgetArea? get() = null
     }
 
@@ -103,7 +104,7 @@ class PrivateSpace(private val act: HomeActivity, private val prefs: SharedPrefe
     // ── open / close
 
     fun open() {
-        build()
+        if (pages.isEmpty()) build()
         pager.setPage(0, false)
         visibility = View.VISIBLE
         alpha = 0f
@@ -121,9 +122,11 @@ class PrivateSpace(private val act: HomeActivity, private val prefs: SharedPrefe
 
     fun handleBack(): Boolean = pages.getOrNull(pager.current)?.back() == true
 
+    /** Only nudges the spacing: never rebuilds (that would reload the pages and drop the keyboard). */
     fun setInsets(top: Int, bottom: Int) {
+        if (top == insetTop && bottom == insetBottom) return
         insetTop = top; insetBottom = bottom
-        if (pages.isNotEmpty()) build(keepPage = true)
+        for (p in pages) p.applyInsets()
     }
 
     private fun build(keepPage: Boolean = false) {
@@ -239,6 +242,10 @@ class PrivateSpace(private val act: HomeActivity, private val prefs: SharedPrefe
             }
         }
 
+        override fun applyInsets() {
+            (grid.layoutParams as? LayoutParams)?.let { it.bottomMargin = insetBottom + dp(110); grid.layoutParams = it }
+        }
+
         fun renderApps() {
             grid.removeAllViews()
             val size = act.homeIconPx()
@@ -276,14 +283,22 @@ class PrivateSpace(private val act: HomeActivity, private val prefs: SharedPrefe
         }
         override val view: View get() = root
 
+        private val topSpace = View(act)
+        private val bottomSpace = View(act)
+
+        override fun applyInsets() {
+            topSpace.layoutParams = LinearLayout.LayoutParams(-1, insetTop)
+            bottomSpace.layoutParams = LinearLayout.LayoutParams(-1, insetBottom)
+        }
+
         init {
-            root.addView(View(act), LinearLayout.LayoutParams(-1, insetTop))
+            root.addView(topSpace, LinearLayout.LayoutParams(-1, insetTop))
             if (incognito) root.addView(addressBar())
             root.addView(bar, LinearLayout.LayoutParams(-1, dp(2)))
             val w = makeWeb()
             web = w
             root.addView(w, LinearLayout.LayoutParams(-1, 0, 1f))
-            root.addView(View(act), LinearLayout.LayoutParams(-1, insetBottom))
+            root.addView(bottomSpace, LinearLayout.LayoutParams(-1, insetBottom))
         }
 
         private fun addressBar(): View {
