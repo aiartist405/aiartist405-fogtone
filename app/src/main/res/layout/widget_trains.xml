@@ -48,7 +48,7 @@
                 android:textSize="15sp" />
         </FrameLayout>
 
-        <View
+        <FrameLayout
             android:layout_width="14dp"
             android:layout_height="match_parent" />
 
