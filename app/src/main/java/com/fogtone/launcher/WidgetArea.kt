@@ -753,6 +753,27 @@ class PowerSkin(ctx: Context, private val prefs: SharedPreferences, private val 
         fun refreshAll() = live.toList().forEach { it.post { it.invalidate() } }
 
         private var lastPress = 0L
+
+        /** Off, then on again: Proton's Quick Connect picks the fastest server. */
+        fun reconnect(ctx: Context, done: (Boolean) -> Unit) {
+            val skin = live.firstOrNull { it.isAttachedToWindow } ?: run { done(false); return }
+            val h = android.os.Handler(android.os.Looper.getMainLooper())
+            lastPress = android.os.SystemClock.uptimeMillis() + 30_000 // keep "always on" from stepping in meanwhile
+            if (Vpn.isOn(ctx)) skin.pressRealButton()
+            var tries = 0
+            fun waitOff() {
+                if (!Vpn.isOn(ctx) || tries++ > 20) {
+                    h.postDelayed({
+                        skin.pressRealButton()
+                        lastPress = android.os.SystemClock.uptimeMillis()
+                        var t2 = 0
+                        fun waitOn() { if (Vpn.isOn(ctx)) done(true) else if (t2++ > 30) done(false) else h.postDelayed({ waitOn() }, 500) }
+                        waitOn()
+                    }, 700)
+                } else h.postDelayed({ waitOff() }, 400)
+            }
+            h.postDelayed({ waitOff() }, 600)
+        }
         /** Turns the VPN on if it's off, using any power button that's set up. Never turns it off. */
         fun ensureOn(ctx: Context): Boolean {
             if (Vpn.isOn(ctx)) return true

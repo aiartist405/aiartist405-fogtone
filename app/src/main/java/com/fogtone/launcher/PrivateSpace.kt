@@ -149,7 +149,9 @@ class PrivateSpace(private val act: HomeActivity, private val prefs: SharedPrefe
     // ── the menu (only reachable in here)
 
     private fun menu(here: Scr) {
-        val items = arrayOf("Add an app here", "Add a widget here", "Add the black VPN button", "Background…", "Add a screen…", "Remove a screen…", "Leave")
+        val netOn = prefs.getBoolean("ps_net_${here.id}", here.id == "p1")
+        val items = arrayOf("Add an app here", "Add a widget here", "Add the black VPN button", "Background…", "Add a screen…", "Remove a screen…", "Leave",
+            if (netOn) "Hide the connection panel" else "Show the connection panel")
         act.dialog().setTitle("These screens")
             .setItems(items) { _, w ->
                 when (w) {
@@ -160,6 +162,7 @@ class PrivateSpace(private val act: HomeActivity, private val prefs: SharedPrefe
                     4 -> addScreen()
                     5 -> removeScreen()
                     6 -> act.leavePrivate()
+                    7 -> { prefs.edit().putBoolean("ps_net_${here.id}", !netOn).apply(); build(keepPage = true) }
                 }
             }.show()
     }
@@ -179,6 +182,8 @@ class PrivateSpace(private val act: HomeActivity, private val prefs: SharedPrefe
     }
 
     fun applyBackgrounds() { for (p in pages) (p as? AppsPage)?.applyBackground() }
+
+    fun applyWebSettings() { for (p in pages) (p as? WebPage)?.applyLite() }
 
     private fun addScreen() {
         act.dialog().setTitle("Add a screen")
@@ -237,6 +242,7 @@ class PrivateSpace(private val act: HomeActivity, private val prefs: SharedPrefe
         val grid = GridLayout(act).apply { columnCount = 4 }
         val bg = ImageView(act).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
         val shade = View(act)
+        var net: NetPanel? = null
 
         fun applyBackground() {
             val photo = if (prefs.getString("ps_bg_${s.id}", "black") == "photo") WallpaperStore.loadSlot(act, "ps_${s.id}") else null
@@ -264,6 +270,13 @@ class PrivateSpace(private val act: HomeActivity, private val prefs: SharedPrefe
             area.freeLayer = root
             area.rebuild()
             renderApps()
+            // Connection panel on the first page (can be hidden from the menu).
+            if (prefs.getBoolean("ps_net_${s.id}", s.id == "p1")) {
+                net = NetPanel(act, prefs) { applyWebSettings() }
+                root.addView(net, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.TOP).apply {
+                    topMargin = insetTop + dp(16); leftMargin = dp(16); rightMargin = dp(16)
+                })
+            }
             // First time: put the black VPN button on the first page.
             if (prefs.getBoolean("ps_vpn_${s.id}", false)) {
                 prefs.edit().putBoolean("ps_vpn_${s.id}", false).apply()
@@ -273,6 +286,7 @@ class PrivateSpace(private val act: HomeActivity, private val prefs: SharedPrefe
 
         override fun applyInsets() {
             (grid.layoutParams as? LayoutParams)?.let { it.bottomMargin = insetBottom + dp(110); grid.layoutParams = it }
+            (net?.layoutParams as? LayoutParams)?.let { it.topMargin = insetTop + dp(16); net?.layoutParams = it }
         }
 
         fun renderApps() {
@@ -423,8 +437,10 @@ class PrivateSpace(private val act: HomeActivity, private val prefs: SharedPrefe
                 mediaPlaybackRequiresUserGesture = true
                 javaScriptCanOpenWindowsAutomatically = true
                 setSupportMultipleWindows(true)
-                if (incognito) { cacheMode = WebSettings.LOAD_NO_CACHE; @Suppress("DEPRECATION") saveFormData = false }
+                if (incognito) { @Suppress("DEPRECATION") saveFormData = false } // cache stays on (it's wiped with the profile): much faster
                 userAgentString = userAgentString.replace("; wv", "").replace(Regex("Version/\\S+ "), "")
+                val lite = prefs.getBoolean("ps_lite", false)
+                blockNetworkImage = lite; loadsImagesAutomatically = !lite
             }
             if (!incognito) CookieManager.getInstance().setAcceptThirdPartyCookies(w, true)
             w.addJavascriptInterface(object {
@@ -440,6 +456,11 @@ class PrivateSpace(private val act: HomeActivity, private val prefs: SharedPrefe
                 override fun onCloseWindow(window: WebView) { closePopup(window) }
             }
             w.webViewClient = object : WebViewClient() {
+                override fun shouldInterceptRequest(view: WebView, req: android.webkit.WebResourceRequest): android.webkit.WebResourceResponse? {
+                    if (!prefs.getBoolean("ps_block", true) || req.isForMainFrame) return null
+                    val h = req.url.host ?: return null
+                    return if (AdBlock.blocked(h)) android.webkit.WebResourceResponse("text/plain", "utf-8", java.io.ByteArrayInputStream(ByteArray(0))) else null
+                }
                 override fun shouldOverrideUrlLoading(view: WebView, req: android.webkit.WebResourceRequest): Boolean {
                     val sch = req.url.scheme
                     if (sch == "http" || sch == "https" || sch == "about" || sch == "blob" || sch == "data") return false
@@ -488,6 +509,12 @@ class PrivateSpace(private val act: HomeActivity, private val prefs: SharedPrefe
             if (loaded) return
             loaded = true
             web?.loadUrl(if (incognito) "https://duckduckgo.com/" else s.url)
+        }
+
+        fun applyLite() {
+            val lite = prefs.getBoolean("ps_lite", false)
+            web?.settings?.blockNetworkImage = lite
+            web?.settings?.loadsImagesAutomatically = !lite
         }
 
         override fun back(): Boolean {
@@ -539,5 +566,34 @@ class PrivateSpace(private val act: HomeActivity, private val prefs: SharedPrefe
   document.addEventListener('touchstart',function(e){ try{ FogtoneShop.sideways(sideways(e.target)==1); }catch(x){} },{capture:true,passive:true});
 })();
 """
+    }
+}
+
+
+/** Ad and tracker servers the browsers on these screens skip (they're a big part of slow pages). */
+object AdBlock {
+    private val HOSTS = setOf(
+        "doubleclick.net", "googlesyndication.com", "googleadservices.com", "google-analytics.com", "googletagmanager.com",
+        "googletagservices.com", "adservice.google.com", "pagead2.googlesyndication.com", "imasdk.googleapis.com",
+        "facebook.net", "connect.facebook.net", "scorecardresearch.com", "amazon-adsystem.com", "adnxs.com", "taboola.com",
+        "outbrain.com", "criteo.com", "criteo.net", "hotjar.com", "moatads.com", "rubiconproject.com", "pubmatic.com", "openx.net",
+        "quantserve.com", "quantcount.com", "chartbeat.com", "chartbeat.net", "adsrvr.org", "casalemedia.com", "indexww.com",
+        "teads.tv", "smartadserver.com", "yieldmo.com", "sharethrough.com", "media.net", "bidswitch.net", "3lift.com",
+        "omtrdc.net", "demdex.net", "everesttech.net", "krxd.net", "bluekai.com", "adform.net", "mathtag.com", "zemanta.com",
+        "segment.io", "segment.com", "mixpanel.com", "branch.io", "app-measurement.com", "crashlytics.com", "newrelic.com", "nr-data.net",
+        "alb.reddit.com", "events.reddit.com", "events.redditmedia.com", "redditstatic.com/ads", "ads.reddit.com",
+        "analytics.tiktok.com", "ads.tiktok.com", "log.byteoversea.com", "mon.byteoversea.com",
+        "ads-twitter.com", "analytics.twitter.com", "static.ads-twitter.com", "bat.bing.com", "clarity.ms",
+        "adcolony.com", "applovin.com", "unityads.unity3d.com", "inmobi.com", "vungle.com", "yandex.ru/metrika", "mc.yandex.ru"
+    )
+
+    fun blocked(host: String): Boolean {
+        var h = host.lowercase()
+        while (true) {
+            if (h in HOSTS) return true
+            val i = h.indexOf('.')
+            if (i < 0 || h.indexOf('.', i + 1) < 0) return false
+            h = h.substring(i + 1)
+        }
     }
 }
