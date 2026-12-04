@@ -36,6 +36,7 @@ import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.View
+import android.webkit.WebView
 import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.WindowInsets
@@ -327,11 +328,17 @@ class HomeActivity : Activity() {
     override fun onStart() {
         super.onStart()
         try { widgetHost.startListening() } catch (e: Exception) { }
+        try { WebView(this).let { it.resumeTimers(); it.destroy() } } catch (_: Exception) {}
+        if (inPrivate) privateSpace?.resume()
     }
 
     override fun onStop() {
         super.onStop()
         try { widgetHost.stopListening() } catch (e: Exception) { }
+        // Out of sight: web pages (Reddit, browsers, Asda) stop using the connection,
+        // so the app you've opened gets all of it.
+        privateSpace?.pause()
+        try { WebView(this).let { it.pauseTimers(); it.destroy() } } catch (_: Exception) {}
         closeDrawer(animate = false)
     }
 

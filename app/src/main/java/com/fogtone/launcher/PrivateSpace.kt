@@ -53,6 +53,8 @@ class PrivateSpace(private val act: HomeActivity, private val prefs: SharedPrefe
         fun destroy() {}
         fun ownsTouch(rawX: Float, rawY: Float, dx: Float): Boolean = false
         fun applyInsets() {}
+        fun pausePage() {}
+        fun resumePage() {}
         val area: WidgetArea? get() = null
     }
 
@@ -70,7 +72,8 @@ class PrivateSpace(private val act: HomeActivity, private val prefs: SharedPrefe
         isClickable = true
         addView(pager, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         pager.ownsTouch = { x, y, dx -> pages.getOrNull(pager.current)?.ownsTouch(x, y, dx) == true }
-        pager.onPageChanged = { i -> pages.getOrNull(i)?.onShown() }
+        // Only the page on screen is active: the others are paused (no video or loading in the background).
+        pager.onPageChanged = { i -> pages.forEachIndexed { j, p -> if (j == i) { p.resumePage(); p.onShown() } else p.pausePage() } }
     }
 
     val areas: List<WidgetArea> get() = pages.mapNotNull { it.area }
@@ -109,7 +112,7 @@ class PrivateSpace(private val act: HomeActivity, private val prefs: SharedPrefe
         visibility = View.VISIBLE
         alpha = 0f
         animate().alpha(1f).setDuration(220).start()
-        pages.firstOrNull()?.onShown()
+        pages.forEachIndexed { j, p -> if (j == 0) { p.resumePage(); p.onShown() } else p.pausePage() }
     }
 
     /** Everything is torn down: browsers forget what they saw. */
@@ -119,6 +122,10 @@ class PrivateSpace(private val act: HomeActivity, private val prefs: SharedPrefe
         pages.clear()
         pager.removeAllViews()
     }
+
+    /** Leaving to another app: everything here goes quiet. */
+    fun pause() { for (p in pages) p.pausePage() }
+    fun resume() { pages.getOrNull(pager.current)?.resumePage() }
 
     fun handleBack(): Boolean = pages.getOrNull(pager.current)?.back() == true
 
@@ -283,6 +290,9 @@ class PrivateSpace(private val act: HomeActivity, private val prefs: SharedPrefe
                 if (area.count == 0) root.post { area.addVpnButton("power_black") }
             }
         }
+
+        override fun pausePage() { net?.pause() }
+        override fun resumePage() { net?.resume() }
 
         override fun applyInsets() {
             (grid.layoutParams as? LayoutParams)?.let { it.bottomMargin = insetBottom + dp(110); grid.layoutParams = it }
@@ -510,6 +520,11 @@ class PrivateSpace(private val act: HomeActivity, private val prefs: SharedPrefe
             loaded = true
             web?.loadUrl(if (incognito) "https://duckduckgo.com/" else s.url)
         }
+
+        override fun pausePage() {
+            web?.let { it.onPause(); it.evaluateJavascript("document.querySelectorAll('video,audio').forEach(function(m){try{m.pause()}catch(e){}})", null) }
+        }
+        override fun resumePage() { web?.onResume() }
 
         fun applyLite() {
             val lite = prefs.getBoolean("ps_lite", false)

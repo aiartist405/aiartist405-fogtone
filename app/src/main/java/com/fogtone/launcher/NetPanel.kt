@@ -127,6 +127,9 @@ class NetPanel(private val act: HomeActivity, private val prefs: SharedPreferenc
         ui.postDelayed({ delayTest() }, 1500)
     }
 
+    fun pause() = ui.removeCallbacks(tick)
+    fun resume() { ui.removeCallbacks(tick); ui.post(tick) }
+
     override fun onDetachedFromWindow() {
         ui.removeCallbacks(tick)
         super.onDetachedFromWindow()
