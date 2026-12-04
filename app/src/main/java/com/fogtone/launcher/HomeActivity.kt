@@ -209,7 +209,7 @@ class HomeActivity : Activity() {
                 override fun onCapabilitiesChanged(n: android.net.Network, caps: android.net.NetworkCapabilities) { Vpn.refresh(applicationContext) }
                 override fun onLost(n: android.net.Network) {
                     Vpn.refresh(applicationContext)
-                    if (inPrivate) ui.postDelayed({ if (inPrivate) PowerSkin.ensureOn(this@HomeActivity) }, 2500)
+                    if (inPrivate) ui.postDelayed({ if (inPrivate) PowerSkin.ensureOn(this@HomeActivity) }, 8000)
                 }
             })
         } catch (e: Exception) { }
@@ -1539,7 +1539,8 @@ class HomeActivity : Activity() {
         root.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
         setLightStatusBar(false)
         // The VPN is always on in here.
-        for (d in longArrayOf(900, 4000, 16_000)) ui.postDelayed({ if (inPrivate) PowerSkin.ensureOn(this) }, d)
+        // One try soon after opening, and a follow-up a minute later if it still isn't on.
+        for (d in longArrayOf(1500, 75_000)) ui.postDelayed({ if (inPrivate) PowerSkin.ensureOn(this) }, d)
     }
 
     fun leavePrivate() {

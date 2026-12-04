@@ -778,10 +778,13 @@ class PowerSkin(ctx: Context, private val prefs: SharedPreferences, private val 
         fun ensureOn(ctx: Context): Boolean {
             if (Vpn.isOn(ctx)) return true
             val now = android.os.SystemClock.uptimeMillis()
-            if (now - lastPress < 15_000) return false
+            // One press, then leave it alone for a full minute: a slow connection must never be
+            // interrupted by a second press (that cancels it and starts the whole thing again).
+            if (now - lastPress < 60_000) return false
             val skin = live.firstOrNull { it.isAttachedToWindow } ?: return false
+            if (skin.busyConnecting()) return false
             lastPress = now
-            skin.post { if (!Vpn.isOn(ctx)) skin.pressRealButton() }
+            skin.post { if (!Vpn.isOn(ctx) && !skin.busyConnecting()) skin.pressRealButton() }
             return true
         }
     }
@@ -810,6 +813,19 @@ class PowerSkin(ctx: Context, private val prefs: SharedPreferences, private val 
     override fun onDetachedFromWindow() { live.remove(this); super.onDetachedFromWindow() }
 
     /** Finds the app's connect / disconnect button inside its widget and clicks it. */
+    /** Proton's widget says it's in the middle of connecting. */
+    fun busyConnecting(): Boolean {
+        val sb = StringBuilder()
+        fun walk(x: View) {
+            if (x is TextView) sb.append(x.text).append(' ')
+            x.contentDescription?.let { sb.append(it).append(' ') }
+            if (x is ViewGroup) for (i in 0 until x.childCount) walk(x.getChildAt(i))
+        }
+        walk(hv)
+        val t = sb.toString().lowercase()
+        return t.contains("connecting") && !t.contains("disconnecting")
+    }
+
     private fun pressRealButton() {
         val found = ArrayList<Pair<View, Int>>()
         fun textOf(v: View): String {
