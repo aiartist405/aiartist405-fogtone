@@ -10,4 +10,73 @@
         android:layout_height="match_parent"
         android:contentDescription="Live train times"
         android:scaleType="fitXY" />
+
+    <!-- The two scrolling lists sit inside the drawn cards (cards start 150dp down, end 52dp up). -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:layout_marginStart="16dp"
+        android:layout_marginTop="152dp"
+        android:layout_marginEnd="16dp"
+        android:layout_marginBottom="58dp"
+        android:orientation="horizontal">
+
+        <FrameLayout
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1">
+
+            <ListView
+                android:id="@+id/t_list_a"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:divider="@null"
+                android:dividerHeight="0dp"
+                android:fadingEdgeLength="18dp"
+                android:requiresFadingEdge="vertical"
+                android:scrollbars="none" />
+
+            <TextView
+                android:id="@+id/t_empty_a"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:fontFamily="sans-serif-condensed"
+                android:gravity="center"
+                android:letterSpacing="0.08"
+                android:text="--:--"
+                android:textColor="#80E9C46A"
+                android:textSize="15sp" />
+        </FrameLayout>
+
+        <View
+            android:layout_width="14dp"
+            android:layout_height="match_parent" />
+
+        <FrameLayout
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1">
+
+            <ListView
+                android:id="@+id/t_list_b"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:divider="@null"
+                android:dividerHeight="0dp"
+                android:fadingEdgeLength="18dp"
+                android:requiresFadingEdge="vertical"
+                android:scrollbars="none" />
+
+            <TextView
+                android:id="@+id/t_empty_b"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:fontFamily="sans-serif-condensed"
+                android:gravity="center"
+                android:letterSpacing="0.08"
+                android:text="--:--"
+                android:textColor="#80E9C46A"
+                android:textSize="15sp" />
+        </FrameLayout>
+    </LinearLayout>
 </FrameLayout>

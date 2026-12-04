@@ -24,6 +24,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.RemoteViews
 import android.widget.TextView
+import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -69,9 +70,18 @@ object TrainTimes {
         val a = from(p); val b = to(p)
         val out = JSONObject()
         for ((dir, pair) in listOf("a" to (a to b), "b" to (b to a))) {
-            val off = offsetTo(time(p, if (dir == "a") TIME_A else TIME_B))?.coerceIn(-120, 119)
-            val r = board(p, key, pair.first, pair.second, off) ?: return "Couldn't reach National Rail"
+            val off0 = (offsetTo(time(p, if (dir == "a") TIME_A else TIME_B)) ?: 0).coerceIn(-120, 119)
+            val r = board(p, key, pair.first, pair.second, off0, 120) ?: return "Couldn't reach National Rail"
             if (r.has("error")) return r.getString("error")
+            // A few hours of trains to scroll through: some just gone (scroll up), then later ones.
+            val all = ArrayList<JSONObject>()
+            board(p, key, pair.first, pair.second, (off0 - 45).coerceAtLeast(-120), 45)?.optJSONArray("trainServices")?.let { a -> for (i in 0 until a.length()) a.optJSONObject(i)?.let { all += it } }
+            r.optJSONArray("trainServices")?.let { a -> for (i in 0 until a.length()) a.optJSONObject(i)?.let { all += it } }
+            if (off0 + 60 < 119) board(p, key, pair.first, pair.second, 119, 120)?.optJSONArray("trainServices")?.let { a -> for (i in 0 until a.length()) a.optJSONObject(i)?.let { all += it } }
+            val seen = HashSet<String>()
+            val merged = JSONArray()
+            for (t in all) { val id = t.optString("serviceID").ifBlank { t.optString("std") + t.optString("operatorCode") }; if (seen.add(id)) merged.put(t) }
+            r.put("trainServices", merged)
             rememberName(p, pair.first, r.optString("locationName"))
             rememberName(p, pair.second, r.optString("filterLocationName"))
             out.put(dir, r)
@@ -81,12 +91,12 @@ object TrainTimes {
         return null
     }
 
-    private fun board(p: SharedPreferences, key: String, from: String, to: String, offset: Int? = null): JSONObject? {
+    private fun board(p: SharedPreferences, key: String, from: String, to: String, offset: Int? = null, window: Int = 120): JSONObject? {
         val known = p.getString(BASE, null)
         val tryBases = if (known != null) listOf(known) + bases.filter { it != known } else bases
         for (base in tryBases) {
             try {
-                val c = URL("$base/GetDepartureBoard/$from?numRows=4&filterCrs=$to&filterType=to" + (if (offset != null) "&timeOffset=$offset&timeWindow=120" else "")).openConnection() as HttpURLConnection
+                val c = URL("$base/GetDepartureBoard/$from?numRows=10&filterCrs=$to&filterType=to" + (if (offset != null) "&timeOffset=$offset&timeWindow=$window" else "")).openConnection() as HttpURLConnection
                 c.connectTimeout = 10_000; c.readTimeout = 10_000
                 c.setRequestProperty("x-apikey", key)
                 c.setRequestProperty("User-Agent", "Fogtone")
@@ -108,8 +118,13 @@ object TrainTimes {
         return (0 until a.length()).mapNotNull { i ->
             val t = a.optJSONObject(i) ?: return@mapNotNull null
             Train(t.optString("std"), t.optString("etd"), t.optString("platform"), t.optBoolean("isCancelled") || t.optString("etd") == "Cancelled")
-        }.take(2)
+        }
     }
+
+    /** When it actually leaves: the expected time if it's late, otherwise the timetable. */
+    fun leaves(t: Train) = if (t.etd.matches(Regex("\\d\\d:\\d\\d"))) t.etd else t.std
+    fun gone(t: Train) = (minutesUntil(leaves(t)) ?: 0) < 0
+    fun upcoming(board: JSONObject?) = trains(board).filter { !gone(it) }
 
     /** "in 9 min" from a HH:mm time (today, or just after midnight). */
     fun minutesUntil(hhmm: String): Int? {
@@ -160,7 +175,26 @@ object TrainTimes {
             val v = RemoteViews(ctx.packageName, R.layout.widget_trains)
             try { v.setImageViewBitmap(R.id.t_img, TrainBoardArt.draw(ctx, p, wDp, hDp, noKey)) } catch (e: Throwable) { }
             v.setOnClickPendingIntent(R.id.t_root, tap)
+            // The two scrolling lists.
+            val data = p.getString(DATA, null)?.let { try { JSONObject(it) } catch (e: Exception) { null } }
+            val template = PendingIntent.getActivity(
+                ctx, 502, Intent(ctx, TrainSetupActivity::class.java).putExtra("sheet", true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                PendingIntent.FLAG_UPDATE_CURRENT or (if (android.os.Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
+            )
+            for ((dir, list, empty) in listOf(Triple("a", R.id.t_list_a, R.id.t_empty_a), Triple("b", R.id.t_list_b, R.id.t_empty_b))) {
+                val svc = Intent(ctx, TrainListService::class.java).putExtra("dir", dir).putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
+                svc.data = Uri.parse("fogtone://trains/$id/$dir")
+                @Suppress("DEPRECATION") v.setRemoteAdapter(list, svc)
+                v.setEmptyView(list, empty)
+                v.setTextViewText(empty, if (noKey) "--:--" else if (data == null) "Loading…" else "No direct trains")
+                v.setPendingIntentTemplate(list, template)
+                // Open at the next train (the ones just gone are above it).
+                val gone = trains(data?.optJSONObject(dir)).count { gone(it) }
+                v.setScrollPosition(list, gone)
+            }
             m.updateAppWidget(id, v)
+            @Suppress("DEPRECATION") m.notifyAppWidgetViewDataChanged(id, R.id.t_list_a)
+            @Suppress("DEPRECATION") m.notifyAppWidgetViewDataChanged(id, R.id.t_list_b)
         }
     }
 
@@ -178,6 +212,8 @@ object TrainTimes {
 
     // ── chosen times ("" = now). Live data reaches up to 2 hours ahead.
     const val TIME_A = "train_time_a"
+    /** Text size on the board, as a percentage. */
+    const val TEXT = "train_text"
     const val TIME_B = "train_time_b"
     fun time(p: SharedPreferences, k: String) = p.getString(k, "") ?: ""
     /** Minutes from now to HH:mm (today, or tomorrow if it's already gone by over an hour). */
@@ -307,8 +343,8 @@ object TrainBoardArt {
         // ── status bar with a glowing progress line to the next departure
         val bar = android.graphics.RectF(pad + d(16f), H - pad - barH, W - pad - d(16f), H - pad)
         hudBox(c, bar, d(8f), k, strong = true)
-        val first = TrainTimes.trains(data?.optJSONObject("a")).firstOrNull()
-        val mins = first?.let { TrainTimes.minutesUntil(if (it.etd.matches(Regex("\\d\\d:\\d\\d"))) it.etd else it.std) }
+        val first = TrainTimes.upcoming(data?.optJSONObject("a")).firstOrNull()
+        val mins = first?.let { TrainTimes.minutesUntil(TrainTimes.leaves(it)) }
         val msg = when {
             noKey -> "TAP TO ADD YOUR FREE NATIONAL RAIL KEY"
             err != null -> err.uppercase() + " · TAP TO RETRY"
@@ -387,46 +423,7 @@ object TrainBoardArt {
         }
         val top = r.top + d(42f)
         c.drawLine(x, top, r.right - d(11f), top, dv)
-        val rowH = (r.bottom - top - d(6f)) / 2
-        val big = (rowH / k * 0.42f).coerceIn(14f, 24f)
-        for (i in 0 until 2) {
-            val y0 = top + rowH * i
-            val t = trains.getOrNull(i)
-            val base = y0 + rowH * 0.5f + d(big * 0.36f)
-            if (t == null) {
-                if (i == 0) {
-                    text("--:--", x, base, big, 0x66E9C46A, true, 0.04f, L, false, 0f)
-                    text(if (loaded) "NO DIRECT TRAINS" else "WAITING FOR DATA", x, base + d(13f), 7.5f, MUTED, false, 0.12f, L, false, 0f)
-                }
-                continue
-            }
-            text(t.std, x, base, big, if (t.cancelled) 0x80E9C46A.toInt() else GOLD_HI, true, 0.04f, L, !t.cancelled, 0f)
-            val mins = TrainTimes.minutesUntil(if (t.etd.matches(Regex("\\d\\d:\\d\\d"))) t.etd else t.std)
-            val (status, col) = when {
-                t.cancelled -> "CANCELLED" to WARN
-                t.etd.equals("On time", true) -> "ON TIME" to GOLD
-                t.etd.matches(Regex("\\d\\d:\\d\\d")) -> "EXP ${t.etd}" to WARN
-                else -> t.etd.uppercase() to WARN
-            }
-            // Three lines on the right: status, time until it leaves, platform.
-            val lines = listOfNotNull(
-                Triple(status, col, true),
-                if (!t.cancelled && mins != null && mins >= 0) Triple(if (mins == 0) "LEAVING NOW" else "IN $mins MIN", INK, true) else null,
-                if (t.platform.isNotBlank()) Triple("PLATFORM ${t.platform}", MUTED, true) else null
-            )
-            val fs = (rowH / k * 0.11f).coerceIn(10f, 12.5f)
-            val lh = d(fs * 1.35f)
-            val mid = y0 + rowH * 0.5f
-            var ly = mid - lh * (lines.size - 1) / 2f + d(fs * 0.36f)
-            for ((txt, colr, bold) in lines) {
-                text(txt, r.right - d(10f), ly, fs, colr, bold, 0.08f, R, false, 0f)
-                ly += lh
-            }
-            if (i == 0) {
-                val dl = android.graphics.Paint().apply { color = 0x26E9C46A; strokeWidth = k }
-                c.drawLine(x, y0 + rowH, r.right - d(11f), y0 + rowH, dl)
-            }
-        }
+        // The trains themselves are a scrolling list laid over this card.
     }
 }
 
@@ -525,7 +522,7 @@ class TrainSetupActivity : Activity() {
         trow.addView(cb, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         box.addView(trow)
         box.addView(TextView(this).apply {
-            text = "Live times reach up to 2 hours ahead."
+            text = "Scroll each list for trains up to about 4 hours ahead (and ones just gone, above)."
             setTextColor(0x80F4EAD2.toInt()); textSize = 12f; setPadding(0, dp(6), 0, 0)
         })
 
@@ -559,6 +556,21 @@ class TrainSetupActivity : Activity() {
             setOnClickListener { keyBox.visibility = View.VISIBLE; visibility = View.GONE }
         })
 
+        // Text size
+        var textPct = p.getInt(TrainTimes.TEXT, 100)
+        val sizeCap = cap("TEXT SIZE · $textPct%")
+        box.addView(sizeCap)
+        box.addView(android.widget.SeekBar(this).apply {
+            max = 70; progress = textPct - 70
+            progressTintList = android.content.res.ColorStateList.valueOf(gold)
+            thumbTintList = android.content.res.ColorStateList.valueOf(gold)
+            setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: android.widget.SeekBar?, v: Int, fromUser: Boolean) { textPct = 70 + v; sizeCap.text = "TEXT SIZE · $textPct%" }
+                override fun onStartTrackingTouch(sb: android.widget.SeekBar?) {}
+                override fun onStopTrackingTouch(sb: android.widget.SeekBar?) {}
+            })
+        })
+
         // Buttons
         val btns = LinearLayout(this)
         btns.addView(TextView(this).apply {
@@ -580,6 +592,7 @@ class TrainSetupActivity : Activity() {
                     .putString(TrainTimes.KEY, key.text.toString().trim())
                     .putString(TrainTimes.FROM, from).putString(TrainTimes.TO, to)
                     .putString(TrainTimes.TIME_A, tA).putString(TrainTimes.TIME_B, tB)
+                    .putInt(TrainTimes.TEXT, textPct)
                     .remove("train_data")
                     .apply()
                 TrainTimes.render(this@TrainSetupActivity)
@@ -634,5 +647,60 @@ class TrainSetupActivity : Activity() {
                 }, h, m, true).show()
             }
         }.show()
+    }
+}
+
+/** Feeds the two scrolling lists on the train board. */
+class TrainListService : android.widget.RemoteViewsService() {
+    override fun onGetViewFactory(intent: Intent): RemoteViewsFactory = Factory(applicationContext, intent.getStringExtra("dir") ?: "a")
+
+    private class Factory(val ctx: Context, val dir: String) : RemoteViewsFactory {
+        private var items: List<TrainTimes.Train> = emptyList()
+        private var scale = 1f
+
+        override fun onCreate() {}
+        override fun onDestroy() {}
+        override fun onDataSetChanged() {
+            val p = TrainTimes.prefs(ctx)
+            val data = p.getString("train_data", null)?.let { try { JSONObject(it) } catch (e: Exception) { null } }
+            items = TrainTimes.trains(data?.optJSONObject(dir))
+            scale = p.getInt(TrainTimes.TEXT, 100) / 100f
+        }
+        override fun getCount() = items.size
+        override fun getLoadingView(): RemoteViews? = null
+        override fun getViewTypeCount() = 1
+        override fun getItemId(position: Int) = position.toLong()
+        override fun hasStableIds() = false
+
+        override fun getViewAt(position: Int): RemoteViews {
+            val t = items.getOrNull(position)
+            val v = RemoteViews(ctx.packageName, R.layout.widget_train_row)
+            if (t == null) return v
+            val gone = TrainTimes.gone(t) && !t.cancelled
+            val mins = TrainTimes.minutesUntil(TrainTimes.leaves(t))
+            fun size(id: Int, sp: Float) = v.setTextViewTextSize(id, android.util.TypedValue.COMPLEX_UNIT_SP, sp * scale)
+            size(R.id.r_time, 24f); size(R.id.r_status, 12f); size(R.id.r_in, 12f); size(R.id.r_plat_label, 8f); size(R.id.r_plat, 20f)
+
+            v.setTextViewText(R.id.r_time, t.std)
+            v.setTextColor(R.id.r_time, when { gone -> 0x66F4EAD2; t.cancelled -> 0x80E9C46A.toInt(); else -> 0xFFFBE7B0.toInt() })
+            val (status, col) = when {
+                t.cancelled -> "CANCELLED" to 0xFFF2A86B.toInt()
+                gone -> "DEPARTED" to 0x66F4EAD2
+                t.etd.equals("On time", true) -> "ON TIME" to 0xFFE9C46A.toInt()
+                t.etd.matches(Regex("\\d\\d:\\d\\d")) -> "EXP ${t.etd}" to 0xFFF2A86B.toInt()
+                else -> t.etd.uppercase() to 0xFFF2A86B.toInt()
+            }
+            v.setTextViewText(R.id.r_status, status); v.setTextColor(R.id.r_status, col)
+            val inText = if (!gone && !t.cancelled && mins != null && mins >= 0) (if (mins == 0) "LEAVING NOW" else if (mins < 60) "IN $mins MIN" else "IN ${mins / 60}H ${mins % 60}M") else ""
+            v.setTextViewText(R.id.r_in, inText)
+            v.setViewVisibility(R.id.r_in, if (inText.isEmpty()) View.GONE else View.VISIBLE)
+            val hasPlat = t.platform.isNotBlank() && !t.cancelled
+            v.setViewVisibility(R.id.r_plat_label, if (hasPlat) View.VISIBLE else View.GONE)
+            v.setViewVisibility(R.id.r_plat, if (hasPlat) View.VISIBLE else View.GONE)
+            v.setTextViewText(R.id.r_plat, t.platform)
+            v.setTextColor(R.id.r_plat, if (gone) 0x66F4EAD2 else 0xFFFBE7B0.toInt())
+            v.setOnClickFillInIntent(R.id.r_root, Intent())
+            return v
+        }
     }
 }

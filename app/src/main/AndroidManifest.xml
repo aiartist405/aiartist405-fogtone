@@ -91,6 +91,10 @@
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_trains" />
         </receiver>
         <receiver android:name=".TrainTimesTick" android:exported="false" />
+        <service
+            android:name=".TrainListService"
+            android:exported="false"
+            android:permission="android.permission.BIND_REMOTEVIEWS" />
         <activity
             android:name=".TrainSetupActivity"
             android:exported="true"
