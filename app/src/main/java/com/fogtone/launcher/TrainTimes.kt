@@ -75,7 +75,6 @@ object TrainTimes {
             if (r.has("error")) return r.getString("error")
             // A few hours of trains to scroll through: some just gone (scroll up), then later ones.
             val all = ArrayList<JSONObject>()
-            board(p, key, pair.first, pair.second, (off0 - 45).coerceAtLeast(-120), 45)?.optJSONArray("trainServices")?.let { a -> for (i in 0 until a.length()) a.optJSONObject(i)?.let { all += it } }
             r.optJSONArray("trainServices")?.let { a -> for (i in 0 until a.length()) a.optJSONObject(i)?.let { all += it } }
             if (off0 + 60 < 119) board(p, key, pair.first, pair.second, 119, 120)?.optJSONArray("trainServices")?.let { a -> for (i in 0 until a.length()) a.optJSONObject(i)?.let { all += it } }
             val seen = HashSet<String>()
@@ -188,9 +187,8 @@ object TrainTimes {
                 v.setEmptyView(list, empty)
                 v.setTextViewText(empty, if (noKey) "--:--" else if (data == null) "Loading…" else "No direct trains")
                 v.setPendingIntentTemplate(list, template)
-                // Open at the next train (the ones just gone are above it).
-                val gone = trains(data?.optJSONObject(dir)).count { gone(it) }
-                v.setScrollPosition(list, gone)
+                // Always open at the next train.
+                v.setScrollPosition(list, 0)
             }
             m.updateAppWidget(id, v)
             @Suppress("DEPRECATION") m.notifyAppWidgetViewDataChanged(id, R.id.t_list_a)
@@ -522,7 +520,7 @@ class TrainSetupActivity : Activity() {
         trow.addView(cb, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         box.addView(trow)
         box.addView(TextView(this).apply {
-            text = "Scroll each list for trains up to about 4 hours ahead (and ones just gone, above)."
+            text = "Scroll each list for trains up to about 4 hours ahead."
             setTextColor(0x80F4EAD2.toInt()); textSize = 12f; setPadding(0, dp(6), 0, 0)
         })
 
@@ -663,7 +661,8 @@ class TrainListService : android.widget.RemoteViewsService() {
         override fun onDataSetChanged() {
             val p = TrainTimes.prefs(ctx)
             val data = p.getString("train_data", null)?.let { try { JSONObject(it) } catch (e: Exception) { null } }
-            items = TrainTimes.trains(data?.optJSONObject(dir))
+            // Only trains still to come (ones that have left drop off).
+            items = TrainTimes.trains(data?.optJSONObject(dir)).filter { !TrainTimes.gone(it) || it.cancelled && (TrainTimes.minutesUntil(it.std) ?: 0) >= 0 }
             scale = p.getInt(TrainTimes.TEXT, 100) / 100f
         }
         override fun getCount() = items.size
