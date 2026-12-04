@@ -175,7 +175,7 @@ class NetPanel(private val act: HomeActivity, private val prefs: SharedPreferenc
         if (lastDelay > 180 && vpn) tips += "Slow VPN route: tap Faster VPN server."
         else if (lastDelay > 180) tips += "High delay on this network."
         if (lastSpeed in 0.0..5.0) tips += if (vpn) "Low speed: try Faster VPN server, and turn on Save data." else "Low speed: turn on Save data."
-        if (!vpn) tips += "VPN is off: it's switching back on."
+        if (!vpn) tips += "VPN is off: tap the VPN button to turn it on."
         verdict.text = when {
             tips.isNotEmpty() -> tips.joinToString("\n")
             lastSpeed > 0 -> "Looking good."
