@@ -66,6 +66,7 @@ class HomeActivity : Activity() {
         private const val REQ_PICK = 41
         private const val REQ_ROLE = 42
         private const val REQ_LOCK = 43
+        private const val REQ_MEDIA = 44
         private const val KEY_LABEL = "label"
         private const val KEY_ASKED_HOME = "asked_home"
     }
@@ -836,6 +837,15 @@ class HomeActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if ((listOf(widgets) + widgetScreens.areas + cornerScreen.areas + (privateSpace?.areas ?: emptyList())).any { it.onResult(requestCode, resultCode, data) }) return
+        if (requestCode == REQ_MEDIA) {
+            val cb = mediaCallback; mediaCallback = null
+            val uri = data?.data
+            if (resultCode == RESULT_OK && uri != null && cb != null) {
+                val type = contentResolver.getType(uri) ?: ""
+                cb(uri, type.startsWith("video"))
+            }
+            return
+        }
         if (requestCode == REQ_LOCK && resultCode == RESULT_OK) {
             val uri = data?.data ?: return
             val (w, h) = screenSize()
@@ -1931,6 +1941,20 @@ class HomeActivity : Activity() {
     }
 
     fun toastText(msg: String) = toast(msg)
+
+    private var mediaCallback: ((Uri, Boolean) -> Unit)? = null
+
+    /** Pick a photo or video from the phone. */
+    fun pickMedia(cb: (Uri, Boolean) -> Unit) {
+        mediaCallback = cb
+        val i = Intent(Intent.ACTION_GET_CONTENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE)
+            .putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/*", "video/*"))
+        try { startActivityForResult(i, REQ_MEDIA) } catch (e: Exception) { mediaCallback = null; toast("No photo picker found") }
+    }
+
+    fun hideKeyboard(v: View) {
+        (getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(v.windowToken, 0)
+    }
 
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
 

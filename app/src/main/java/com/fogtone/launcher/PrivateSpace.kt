@@ -92,10 +92,15 @@ class PrivateSpace(private val act: HomeActivity, private val prefs: SharedPrefe
             prefs.edit().putString("ps_apps_p1", JSONArray(keys).toString()).putBoolean("ps_vpn_p1", true).apply()
             return def
         }
-        return try {
+        val list = try {
             val a = JSONArray(raw)
             (0 until a.length()).map { val o = a.getJSONObject(it); Scr(o.getString("id"), o.getString("kind"), o.optString("url")) }.toMutableList()
         } catch (e: Exception) { mutableListOf(Scr("p1", "apps")) }
+        if (!prefs.getBoolean("ps_velvet_added", false)) {
+            prefs.edit().putBoolean("ps_velvet_added", true).apply()
+            if (list.none { it.kind == "social" }) { list.add(minOf(1, list.size), Scr("pv", "social")); saveScreens(list) }
+        }
+        return list
     }
 
     private fun saveScreens(l: List<Scr>) {
@@ -144,6 +149,7 @@ class PrivateSpace(private val act: HomeActivity, private val prefs: SharedPrefe
         for (s in screens()) {
             val p: Page = when (s.kind) {
                 "apps" -> AppsPage(s)
+                "social" -> SocialHolder()
                 "web" -> WebPage(s, incognito = false)
                 else -> WebPage(s, incognito = true)
             }
@@ -194,7 +200,7 @@ class PrivateSpace(private val act: HomeActivity, private val prefs: SharedPrefe
 
     private fun addScreen() {
         act.dialog().setTitle("Add a screen")
-            .setItems(arrayOf("Apps and widgets", "A website, full screen", "A browser that keeps nothing")) { _, w ->
+            .setItems(arrayOf("Apps and widgets", "A website, full screen", "A browser that keeps nothing", "Velvet")) { _, w ->
                 val l = screens()
                 val id = "p" + System.currentTimeMillis().toString(36)
                 when (w) {
@@ -211,6 +217,7 @@ class PrivateSpace(private val act: HomeActivity, private val prefs: SharedPrefe
                             }.setNegativeButton("Cancel", null).show()
                     }
                     2 -> { l += Scr(id, "incog"); saveScreens(l); build(keepPage = true); pager.setPage(l.size - 1, true) }
+                    3 -> if (l.none { it.kind == "social" }) { l += Scr(id, "social"); saveScreens(l); build(keepPage = true); pager.setPage(l.size - 1, true) }
                 }
             }.show()
     }
@@ -218,7 +225,7 @@ class PrivateSpace(private val act: HomeActivity, private val prefs: SharedPrefe
     private fun removeScreen() {
         val l = screens()
         if (l.size <= 1) { act.toastText("This is the last screen"); return }
-        val names = l.mapIndexed { i, s -> "${i + 1}. " + when (s.kind) { "apps" -> "Apps"; "web" -> Uri.parse(s.url).host ?: s.url; else -> "Browser" } }
+        val names = l.mapIndexed { i, s -> "${i + 1}. " + when (s.kind) { "apps" -> "Apps"; "social" -> "Velvet"; "web" -> Uri.parse(s.url).host ?: s.url; else -> "Browser" } }
         act.dialog().setTitle("Remove which screen?")
             .setItems(names.toTypedArray()) { _, w ->
                 val gone = l.removeAt(w)
@@ -320,6 +327,20 @@ class PrivateSpace(private val act: HomeActivity, private val prefs: SharedPrefe
                 }, GridLayout.LayoutParams().apply { width = size; height = size; setMargins(dp(12), dp(12), dp(12), dp(12)) })
             }
         }
+    }
+
+    // ── Velvet (one per set of screens; it keeps running while you're in here)
+
+    private var velvet: VelvetPage? = null
+
+    private inner class SocialHolder : Page {
+        val v = velvet ?: VelvetPage(act, prefs).also { velvet = it }
+        override val view: View get() = v
+        init { v.setInsets(insetTop, insetBottom) }
+        override fun applyInsets() { v.setInsets(insetTop, insetBottom) }
+        override fun onShown() { v.onShown() }
+        override fun back() = v.back()
+        override fun ownsTouch(rawX: Float, rawY: Float, dx: Float) = v.ownsTouch()
     }
 
     // ── a full-screen web page; "incognito" ones keep nothing and start fresh each time
