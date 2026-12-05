@@ -295,6 +295,11 @@ class VelvetPage(private val act: HomeActivity, prefs: SharedPreferences) : Fram
         if (t.isNotBlank()) col.addView(text(t, 15f, INK).apply { setPadding(0, dp(2), 0, dp(6)) })
         mediaView(p.optString("img"), p.optString("vid"), resources.displayMetrics.widthPixels)?.let {
             col.addView(it, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4); bottomMargin = dp(6) })
+        } ?: run {
+            if (p.optBoolean("imgPending")) col.addView(text("📷  photo developing…", 13f, GOLD).apply {
+                gravity = Gravity.CENTER; setPadding(0, dp(40), 0, dp(40))
+                background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(CARD); setStroke(dp(1), 0x26E9C46A) }
+            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4); bottomMargin = dp(6) })
         }
         val likes = p.optJSONArray("likes")?.length() ?: 0
         val liked = p.optBoolean("liked")
@@ -593,8 +598,10 @@ class VelvetPage(private val act: HomeActivity, prefs: SharedPreferences) : Fram
             if (first && eng.orKey.isNotBlank()) { tab = "feed"; render(); eng.tick(force = true); eng.ensureAvatars() }
         }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(12) })
         v.addView(text("Requests used today: ${eng.requestsToday()} (free limit is about 50 a day, or 1,000 after a one-off \$10 on OpenRouter).", 13f, MUTED).apply { setPadding(0, dp(12), 0, 0) })
-        v.addView(pill(if (eng.pictures) "Pictures: ON" else "Pictures: OFF", eng.pictures) { eng.pictures = !eng.pictures; render() },
-            LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(12) })
+        v.addView(LinearLayout(act).apply {
+            addView(pill(if (eng.pictures) "Pictures: ON" else "Pictures: OFF", eng.pictures) { eng.pictures = !eng.pictures; render() })
+            addView(pill("Test pictures", false) { eng.testPicture() }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(10) })
+        }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(12) })
         v.addView(pill("Start Velvet over", false) {
             act.dialog().setTitle("Start over?").setMessage("Deletes every post, chat, picture and your credit history. The characters stay.")
                 .setPositiveButton("Delete everything") { _, _ -> eng.reset(); render() }.setNegativeButton("Cancel", null).show()

@@ -25,7 +25,10 @@ class VelvetEngine(private val ctx: Context, private val prefs: SharedPreference
     val dir = File(ctx.filesDir, "velvet").apply { mkdirs() }
     private val file = File(dir, "world.json")
     private val io = Executors.newSingleThreadExecutor()
-    private val imgIo = Executors.newSingleThreadExecutor()
+    /** Feed and chat pictures (a few at once), kept separate from profile pictures so they never wait behind them. */
+    private val imgIo = Executors.newFixedThreadPool(3)
+    private val avatarIo = Executors.newSingleThreadExecutor()
+    private var lastPicError = 0L
     private val ui = Handler(Looper.getMainLooper())
     var onChange: (() -> Unit)? = null
     var onError: ((String) -> Unit)? = null
@@ -302,7 +305,7 @@ class VelvetEngine(private val ctx: Context, private val prefs: SharedPreference
             """{"posts":[{"by":"handle","text":"post text","photo":"visual description of a photo attached to the post, or null"}],"comments":[{"by":"handle","post":"post id","text":"comment"}],"likes":[{"by":"handle","post":"post id"}],"dms":[{"by":"handle","text":"a private message to @you"}]}""" +
             "\nWrite 3–5 new posts from different active characters about their lives (mix of everyday, flirty, dominant and some mature), several comments and likes on recent posts (characters react to each other), " +
             (if (focus.isNotEmpty()) "and make sure posts ${focus.joinToString()} from @you get 2–4 in-character comments (dominant characters may tease, mock or give orders). " else "") +
-            "Add 0–2 dms: only from chat-only characters or from: ${devoted.joinToString().ifBlank { "nobody yet" }}. Photo descriptions describe only what is visible, in one sentence, no text in images."
+            "Add 0–2 dms: only from chat-only characters or from: ${devoted.joinToString().ifBlank { "nobody yet" }}. At least half of the new posts MUST have a photo (selfies, outfits, nights out, gym, mirror pics, scenery from their day). Photo descriptions describe only what is visible, in one sentence, no text in images."
         val userMsg = "Recent feed:\n${recent.ifEmpty { "(empty — this is the very start of Velvet)" }}"
         io.execute {
             val raw = ask(sys, listOf("user" to userMsg), 1400)
@@ -325,7 +328,12 @@ class VelvetEngine(private val ctx: Context, private val prefs: SharedPreference
                     .put("img", "").put("vid", "").put("likes", JSONArray()).put("comments", JSONArray())
                 posts.put(post)
                 val desc = o.optString("photo")
-                if (desc.isNotBlank() && desc != "null") picture(p, desc) { f -> post.put("img", f); changed() }
+                val wantPhoto = (desc.isNotBlank() && desc != "null") || Random.nextFloat() < 0.4f
+                if (wantPhoto && pictures) {
+                    val d = if (desc.isNotBlank() && desc != "null") desc else "casual selfie that goes with this post: ${o.optString("text").take(120)}"
+                    post.put("imgPending", true)
+                    picture(p, d, onFail = { post.put("imgPending", false); changed() }) { f -> post.put("img", f); post.put("imgPending", false); changed() }
+                }
             }
         }
         out.optJSONArray("comments")?.let { a ->
@@ -431,7 +439,7 @@ class VelvetEngine(private val ctx: Context, private val prefs: SharedPreference
         val desc = o?.optString("photo")
         if (!desc.isNullOrBlank() && desc != "null") {
             m.put("once", o.optBoolean("view_once", p.chatOnly)); m.put("imgPending", true)
-            picture(p, desc) { f -> m.put("img", f); m.put("imgPending", false); changed() }
+            picture(p, desc, onFail = { m.put("imgPending", false); m.put("once", false); changed() }) { f -> m.put("img", f); m.put("imgPending", false); changed() }
         }
         changed()
     }
@@ -441,15 +449,43 @@ class VelvetEngine(private val ctx: Context, private val prefs: SharedPreference
     /** Words that must never appear in a picture request. */
     private val BLOCK = Regex("\\b(child|children|kid|kids|minor|minors|underage|teen|teens|teenage|teenager|schoolgirl|schoolboy|school uniform|young girl|young boy|little girl|little boy|loli|lolita|preteen|infant|toddler|baby face)\\b", RegexOption.IGNORE_CASE)
 
-    fun picture(p: VelvetCast.Person, desc: String, avatar: Boolean = false, done: (String) -> Unit) {
-        if (!pictures) return
-        if (BLOCK.containsMatchIn(desc) || BLOCK.containsMatchIn(p.look)) return
-        imgIo.execute {
+    fun picture(p: VelvetCast.Person, desc: String, avatar: Boolean = false, onFail: (() -> Unit)? = null, done: (String) -> Unit) {
+        if (!pictures) { onFail?.invoke(); return }
+        if (BLOCK.containsMatchIn(desc) || BLOCK.containsMatchIn(p.look)) { onFail?.invoke(); return }
+        (if (avatar) avatarIo else imgIo).execute {
             val who = "${p.look}, ${p.age} year old adult ${p.label}"
             val scene = if (avatar) "head and shoulders portrait, looking at camera" else desc
             val prompt = "realistic smartphone photo, $who, $scene, natural lighting, detailed skin, sharp focus ### child, teen, underage, young-looking, cartoon, anime, drawing, text, watermark, logo, deformed, extra fingers, blurry"
-            val f = Horde.generate(hordeKey, prompt, seed = if (avatar) p.id.hashCode().toLong() and 0x7fffffff else null, out = File(dir, "g_${newId()}.webp"))
-            if (f != null) ui.post { done(f.absolutePath) }
+            val r = Horde.generate(hordeKey, prompt, seed = if (avatar) p.id.hashCode().toLong() and 0x7fffffff else null, out = File(dir, "g_${newId()}.webp"))
+            ui.post {
+                if (r.file != null) done(r.file.absolutePath)
+                else {
+                    onFail?.invoke()
+                    if (r.error != null && System.currentTimeMillis() - lastPicError > 10 * 60_000L) {
+                        lastPicError = System.currentTimeMillis(); onError?.invoke("Pictures: ${r.error}")
+                    }
+                }
+            }
+        }
+    }
+
+    /** Makes one picture now and says how it went. */
+    fun testPicture() {
+        val p = VelvetCast.people.first()
+        ui.post { onError?.invoke("Asking AI Horde for a test picture… this can take a few minutes") }
+        val started = System.currentTimeMillis()
+        imgIo.execute {
+            val r = Horde.generate(hordeKey, "realistic smartphone photo, ${p.look}, ${p.age} year old adult woman, sitting in a café, natural light ### child, teen, cartoon, text, watermark", null, File(dir, "g_${newId()}.webp"))
+            ui.post {
+                if (r.file != null) {
+                    val secs = (System.currentTimeMillis() - started) / 1000
+                    onError?.invoke("Pictures work (took ${secs}s). New posts will include photos.")
+                    // Use it as a post so you can see it.
+                    posts.put(JSONObject().put("id", newId()).put("by", p.id).put("text", "Coffee first. Then you.").put("t", now())
+                        .put("img", r.file.absolutePath).put("vid", "").put("likes", JSONArray()).put("comments", JSONArray()))
+                    changed()
+                } else onError?.invoke("Pictures didn't work: ${r.error ?: "the picture service refused it"}")
+            }
         }
     }
 
@@ -461,7 +497,7 @@ class VelvetEngine(private val ctx: Context, private val prefs: SharedPreference
             if (st.optString("av").isNotEmpty() && File(st.optString("av")).exists()) continue
             if (st.optBoolean("avPending")) continue
             st.put("avPending", true)
-            picture(p, "", avatar = true) { f -> st.put("av", f); st.put("avPending", false); changed() }
+            picture(p, "", avatar = true, onFail = { st.put("avPending", false) }) { f -> st.put("av", f); st.put("avPending", false); changed() }
         }
         save()
     }
@@ -477,36 +513,60 @@ class VelvetEngine(private val ctx: Context, private val prefs: SharedPreference
 /** AI Horde: free, volunteer-run picture making. Slow but costs nothing. */
 object Horde {
     private const val API = "https://aihorde.net/api/v2"
-    private val MODELS = listOf("Juggernaut XL", "AlbedoBase XL (SDXL)", "ICBINP - I Can't Believe It's Not Photography", "Realistic Vision", "Deliberate")
+    private val REALISTIC = listOf(
+        "Juggernaut XL", "AlbedoBase XL (SDXL)", "ICBINP - I Can't Believe It's Not Photography", "ICBINP XL", "Realistic Vision",
+        "RealVisXL", "Deliberate", "epiCRealism", "Photon", "URPM", "Dreamshaper", "DreamShaper XL", "stable_diffusion"
+    )
 
-    fun generate(key: String, prompt: String, seed: Long?, out: File): File? {
-        return try {
-            val params = JSONObject().put("width", 576).put("height", 768).put("steps", 24).put("cfg_scale", 6).put("sampler_name", "k_euler_a").put("n", 1)
-            if (seed != null) params.put("seed", seed.toString())
-            val body = JSONObject().put("prompt", prompt).put("params", params).put("nsfw", true).put("censor_nsfw", false)
-                .put("models", JSONArray(MODELS)).put("r2", true).put("shared", false)
-            val id = call("POST", "/generate/async", key, body)?.optString("id")?.takeIf { it.isNotBlank() } ?: return null
-            val start = System.currentTimeMillis()
-            while (System.currentTimeMillis() - start < 20 * 60_000L) {
-                Thread.sleep(6000)
-                val chk = call("GET", "/generate/check/$id", key, null) ?: continue
-                if (chk.optBoolean("faulted")) return null
-                if (chk.optBoolean("done")) break
-            }
-            val st = call("GET", "/generate/status/$id", key, null) ?: return null
-            val g = st.optJSONArray("generations")?.optJSONObject(0) ?: return null
-            if (g.optBoolean("censored")) return null
-            val url = g.optString("img").takeIf { it.startsWith("http") } ?: return null
-            (URL(url).openConnection() as HttpURLConnection).run {
-                connectTimeout = 15000; readTimeout = 60000
-                inputStream.use { i -> out.outputStream().use { i.copyTo(it) } }
-                disconnect()
-            }
-            out
-        } catch (e: Exception) { null }
+    class Result(val file: File?, val error: String?)
+
+    fun generate(key: String, prompt: String, seed: Long?, out: File): Result {
+        var r = attempt(key, prompt, seed, out, REALISTIC)
+        // Nobody running those models right now: let any volunteer take it.
+        if (r.file == null && r.error == "busy") r = attempt(key, prompt, seed, out, null)
+        return if (r.error == "busy") Result(null, "no volunteers free right now; try again later") else r
     }
 
-    private fun call(method: String, path: String, key: String, body: JSONObject?): JSONObject? {
+    private fun attempt(key: String, prompt: String, seed: Long?, out: File, models: List<String>?): Result {
+        return try {
+            val params = JSONObject().put("width", 512).put("height", 704).put("steps", 22).put("cfg_scale", 6).put("sampler_name", "k_euler_a").put("n", 1)
+            if (seed != null) params.put("seed", seed.toString())
+            val body = JSONObject().put("prompt", prompt).put("params", params).put("nsfw", true).put("censor_nsfw", false)
+                .put("r2", true).put("shared", false).put("trusted_workers", false).put("slow_workers", true)
+            if (models != null) body.put("models", JSONArray(models))
+            val (code, sub) = call("POST", "/generate/async", key, body)
+            val id = sub?.optString("id")?.takeIf { it.isNotBlank() }
+                ?: return Result(null, sub?.optString("message")?.takeIf { it.isNotBlank() } ?: "picture service error $code")
+            val start = System.currentTimeMillis()
+            var impossibleChecks = 0
+            while (true) {
+                if (System.currentTimeMillis() - start > 25 * 60_000L) { call("DELETE", "/generate/status/$id", key, null); return Result(null, "took too long") }
+                Thread.sleep(6000)
+                val chk = call("GET", "/generate/check/$id", key, null).second ?: continue
+                if (chk.optBoolean("faulted")) return Result(null, "the picture failed")
+                if (chk.optBoolean("done")) break
+                if (chk.has("is_possible") && !chk.optBoolean("is_possible", true)) {
+                    if (++impossibleChecks >= 2) { call("DELETE", "/generate/status/$id", key, null); return Result(null, "busy") }
+                }
+            }
+            val st = call("GET", "/generate/status/$id", key, null).second ?: return Result(null, "couldn't collect the picture")
+            val g = st.optJSONArray("generations")?.optJSONObject(0) ?: return Result(null, "no picture came back")
+            if (g.optBoolean("censored")) return Result(null, null)
+            val url = g.optString("img")
+            if (url.startsWith("http")) {
+                (URL(url).openConnection() as HttpURLConnection).run {
+                    connectTimeout = 15000; readTimeout = 60000
+                    inputStream.use { i -> out.outputStream().use { i.copyTo(it) } }
+                    disconnect()
+                }
+            } else if (url.isNotBlank()) {
+                out.writeBytes(android.util.Base64.decode(url, android.util.Base64.DEFAULT))
+            } else return Result(null, "no picture came back")
+            Result(out, null)
+        } catch (e: Exception) { Result(null, "couldn't reach AI Horde") }
+    }
+
+    private fun call(method: String, path: String, key: String, body: JSONObject?): Pair<Int, JSONObject?> {
         val c = URL(API + path).openConnection() as HttpURLConnection
         c.requestMethod = method; c.connectTimeout = 15000; c.readTimeout = 30000
         c.setRequestProperty("apikey", key.ifBlank { "0000000000" })
@@ -516,6 +576,6 @@ object Horde {
         val code = c.responseCode
         val text = (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
         c.disconnect()
-        return if (code in 200..299) try { JSONObject(text) } catch (e: Exception) { null } else null
+        return code to (try { JSONObject(text) } catch (e: Exception) { null })
     }
 }
