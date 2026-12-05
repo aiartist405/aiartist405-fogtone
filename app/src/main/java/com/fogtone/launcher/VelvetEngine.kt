@@ -27,7 +27,7 @@ class VelvetEngine(private val ctx: Context, private val prefs: SharedPreference
     private val io = Executors.newSingleThreadExecutor()
     /** Feed and chat pictures (a few at once), kept separate from profile pictures so they never wait behind them. */
     private val imgIo = Executors.newFixedThreadPool(3)
-    private val avatarIo = Executors.newSingleThreadExecutor()
+    private val avatarIo = Executors.newFixedThreadPool(2)
     private var lastPicError = 0L
     private val ui = Handler(Looper.getMainLooper())
     var onChange: (() -> Unit)? = null
@@ -76,6 +76,14 @@ class VelvetEngine(private val ctx: Context, private val prefs: SharedPreference
     var hordeKey: String
         get() = prefs.getString("vel_horde_key", "") ?: ""
         set(v) = prefs.edit().putString("vel_horde_key", v.trim()).apply()
+    /** Venice API key: paid pictures (about 1p each), fast and good quality. Blank = free AI Horde. */
+    var veniceKey: String
+        get() = prefs.getString("vel_venice_key", "") ?: ""
+        set(v) = prefs.edit().putString("vel_venice_key", v.trim()).apply()
+
+    private fun makePicture(prompt: String, negative: String, seed: Long?, out: File): Horde.Result =
+        if (veniceKey.isNotBlank()) VenicePics.generate(veniceKey, prompt, negative, seed, out) else Horde.generate(hordeKey, "$prompt ### $negative", seed, out)
+
     var model: String
         get() = (prefs.getString("vel_model", DEFAULT_MODEL) ?: DEFAULT_MODEL).let { if (it == "cognitivecomputations/dolphin-mistral-24b-venice-edition:free") DEFAULT_MODEL else it }
         set(v) = prefs.edit().putString("vel_model", v.trim().ifBlank { DEFAULT_MODEL }).apply()
@@ -455,8 +463,9 @@ class VelvetEngine(private val ctx: Context, private val prefs: SharedPreference
         (if (avatar) avatarIo else imgIo).execute {
             val who = "${p.look}, ${p.age} year old adult ${p.label}"
             val scene = if (avatar) "head and shoulders portrait, looking at camera" else desc
-            val prompt = "realistic smartphone photo, $who, $scene, natural lighting, detailed skin, sharp focus ### child, teen, underage, young-looking, cartoon, anime, drawing, text, watermark, logo, deformed, extra fingers, blurry"
-            val r = Horde.generate(hordeKey, prompt, seed = if (avatar) p.id.hashCode().toLong() and 0x7fffffff else null, out = File(dir, "g_${newId()}.webp"))
+            val prompt = "realistic smartphone photo, $who, $scene, natural lighting, detailed skin, sharp focus"
+            val negative = "child, teen, underage, young-looking, cartoon, anime, drawing, text, watermark, logo, deformed, extra fingers, blurry"
+            val r = makePicture(prompt, negative, if (avatar) p.id.hashCode().toLong() and 0x7fffffff else null, File(dir, "g_${newId()}.webp"))
             ui.post {
                 if (r.file != null) done(r.file.absolutePath)
                 else {
@@ -472,10 +481,10 @@ class VelvetEngine(private val ctx: Context, private val prefs: SharedPreference
     /** Makes one picture now and says how it went. */
     fun testPicture() {
         val p = VelvetCast.people.first()
-        ui.post { onError?.invoke("Asking AI Horde for a test picture… this can take a few minutes") }
+        ui.post { onError?.invoke(if (veniceKey.isNotBlank()) "Making a test picture with Venice…" else "Asking AI Horde for a test picture… this can take a few minutes") }
         val started = System.currentTimeMillis()
         imgIo.execute {
-            val r = Horde.generate(hordeKey, "realistic smartphone photo, ${p.look}, ${p.age} year old adult woman, sitting in a café, natural light ### child, teen, cartoon, text, watermark", null, File(dir, "g_${newId()}.webp"))
+            val r = makePicture("realistic smartphone photo, ${p.look}, ${p.age} year old adult woman, sitting in a café, natural light", "child, teen, cartoon, text, watermark", null, File(dir, "g_${newId()}.webp"))
             ui.post {
                 if (r.file != null) {
                     val secs = (System.currentTimeMillis() - started) / 1000
@@ -577,5 +586,48 @@ object Horde {
         val text = (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
         c.disconnect()
         return code to (try { JSONObject(text) } catch (e: Exception) { null })
+    }
+}
+
+
+/** Venice: paid pictures (about \$0.01 each), private, adult-capable, a few seconds each. */
+object VenicePics {
+    private val MODELS = listOf("lustify-v8", "lustify-v7", "lustify-sdxl")
+
+    fun generate(key: String, prompt: String, negative: String, seed: Long?, out: File): Horde.Result {
+        var last: String? = null
+        for (m in MODELS) {
+            for (size in listOf(768 to 1024, 1024 to 1024)) {
+                val body = JSONObject().put("model", m).put("prompt", prompt.take(1400)).put("negative_prompt", negative)
+                    .put("width", size.first).put("height", size.second).put("safe_mode", false).put("format", "webp")
+                    .put("hide_watermark", true).put("return_binary", false)
+                if (seed != null) body.put("seed", (seed % 999_999_999L).toInt())
+                try {
+                    val c = URL("https://api.venice.ai/api/v1/image/generate").openConnection() as HttpURLConnection
+                    c.requestMethod = "POST"; c.doOutput = true; c.connectTimeout = 15000; c.readTimeout = 120_000
+                    c.setRequestProperty("Authorization", "Bearer $key")
+                    c.setRequestProperty("Content-Type", "application/json")
+                    c.outputStream.use { it.write(body.toString().toByteArray()) }
+                    val code = c.responseCode
+                    val text = (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
+                    c.disconnect()
+                    if (code in 200..299) {
+                        val img = JSONObject(text).optJSONArray("images")?.optString(0)
+                        if (!img.isNullOrBlank()) { out.writeBytes(android.util.Base64.decode(img, android.util.Base64.DEFAULT)); return Horde.Result(out, null) }
+                        last = "no picture came back"
+                    } else {
+                        val msg = try { JSONObject(text).optString("error").ifBlank { JSONObject(text).optString("message") } } catch (_: Exception) { "" }
+                        when (code) {
+                            401 -> return Horde.Result(null, "Venice key not accepted")
+                            402 -> return Horde.Result(null, "Venice balance is empty: top up at venice.ai → Settings → API")
+                            429 -> return Horde.Result(null, "Venice is busy: try again shortly")
+                        }
+                        last = "Venice: ${msg.ifBlank { "error $code" }}"
+                        if (code == 400 && msg.contains("model", true)) break // try the next model
+                    }
+                } catch (e: Exception) { last = "couldn't reach Venice" }
+            }
+        }
+        return Horde.Result(null, last)
     }
 }

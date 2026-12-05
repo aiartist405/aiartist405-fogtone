@@ -580,7 +580,12 @@ class VelvetPage(private val act: HomeActivity, prefs: SharedPreferences) : Fram
             setText(eng.orKey); inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD; maxLines = 1
         }
         v.addView(key, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
-        v.addView(text("AI Horde key (optional; free at aihorde.net, makes pictures quicker)", 13f, MUTED).apply { setPadding(0, dp(10), 0, 0) })
+        v.addView(text("Venice API key for pictures (paid, about 1p a picture: venice.ai → Settings → API). Leave blank to use free AI Horde.", 13f, MUTED).apply { setPadding(0, dp(10), 0, 0) })
+        val vk = field("Venice key").apply {
+            setText(eng.veniceKey); inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD; maxLines = 1
+        }
+        v.addView(vk, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+        v.addView(text("AI Horde key (optional; free at aihorde.net, only used without a Venice key)", 13f, MUTED).apply { setPadding(0, dp(10), 0, 0) })
         val hk = field("leave blank to use anonymously").apply {
             setText(eng.hordeKey); inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD; maxLines = 1
         }
@@ -592,7 +597,9 @@ class VelvetPage(private val act: HomeActivity, prefs: SharedPreferences) : Fram
             LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(8) })
         v.addView(pill("Save", true) {
             val first = eng.orKey.isBlank()
-            eng.orKey = key.text.toString(); eng.hordeKey = hk.text.toString(); eng.model = model.text.toString()
+            val newVenice = vk.text.toString().trim().isNotEmpty() && vk.text.toString().trim() != eng.veniceKey
+            eng.orKey = key.text.toString(); eng.hordeKey = hk.text.toString(); eng.model = model.text.toString(); eng.veniceKey = vk.text.toString()
+            if (newVenice) { eng.clearPendingAvatars(); eng.ensureAvatars() }
             act.hideKeyboard(key)
             act.toastText("Saved")
             if (first && eng.orKey.isNotBlank()) { tab = "feed"; render(); eng.tick(force = true); eng.ensureAvatars() }
