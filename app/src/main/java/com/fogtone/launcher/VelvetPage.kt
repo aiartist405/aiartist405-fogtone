@@ -583,6 +583,8 @@ class VelvetPage(private val act: HomeActivity, prefs: SharedPreferences) : Fram
         v.addView(text("Model", 13f, MUTED).apply { setPadding(0, dp(10), 0, 0) })
         val model = field(VelvetEngine.DEFAULT_MODEL).apply { setText(eng.model); inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI; maxLines = 1 }
         v.addView(model, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+        v.addView(pill("Choose model…", false) { chooseModel { id -> model.setText(id); eng.model = id; act.toastText("Model set") } },
+            LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(8) })
         v.addView(pill("Save", true) {
             val first = eng.orKey.isBlank()
             eng.orKey = key.text.toString(); eng.hordeKey = hk.text.toString(); eng.model = model.text.toString()
@@ -599,6 +601,21 @@ class VelvetPage(private val act: HomeActivity, prefs: SharedPreferences) : Fram
         }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(24) })
         scroll.addView(v)
         return scroll
+    }
+
+    private fun chooseModel(set: (String) -> Unit) {
+        act.toastText("Getting OpenRouter's current models…")
+        eng.listModels { list ->
+            if (list == null) { act.toastText("Couldn't reach OpenRouter"); return@listModels }
+            val venice = list.firstOrNull { it.id == VelvetEngine.DEFAULT_MODEL }
+            val free = list.filter { it.free }.sortedBy { it.name.lowercase() }
+            val items = ArrayList<Pair<String, String>>()
+            if (venice != null) items += venice.id to "★ Venice Uncensored · adult-friendly · about 0.1p a message (needs OpenRouter credit)"
+            for (m in free) items += m.id to "${m.name} · free"
+            act.dialog().setTitle("Choose model")
+                .setItems(items.map { it.second }.toTypedArray()) { _, w -> set(items[w].first) }
+                .setNegativeButton("Cancel", null).show()
+        }
     }
 
     // ── viewers

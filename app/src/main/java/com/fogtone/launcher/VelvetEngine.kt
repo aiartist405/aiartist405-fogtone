@@ -74,7 +74,7 @@ class VelvetEngine(private val ctx: Context, private val prefs: SharedPreference
         get() = prefs.getString("vel_horde_key", "") ?: ""
         set(v) = prefs.edit().putString("vel_horde_key", v.trim()).apply()
     var model: String
-        get() = prefs.getString("vel_model", DEFAULT_MODEL) ?: DEFAULT_MODEL
+        get() = (prefs.getString("vel_model", DEFAULT_MODEL) ?: DEFAULT_MODEL).let { if (it == "cognitivecomputations/dolphin-mistral-24b-venice-edition:free") DEFAULT_MODEL else it }
         set(v) = prefs.edit().putString("vel_model", v.trim().ifBlank { DEFAULT_MODEL }).apply()
     var pictures: Boolean
         get() = prefs.getBoolean("vel_pics", true)
@@ -196,7 +196,7 @@ class VelvetEngine(private val ctx: Context, private val prefs: SharedPreference
         if (key.isBlank()) { ui.post { onError?.invoke("Add your free OpenRouter key in Velvet's settings") }; return null }
         val msgs = JSONArray().put(JSONObject().put("role", "system").put("content", system))
         for ((role, content) in history) msgs.put(JSONObject().put("role", role).put("content", content))
-        val body = JSONObject().put("models", JSONArray(listOf(model, DEFAULT_MODEL).distinct()))
+        val body = JSONObject().put("model", model)
             .put("messages", msgs).put("temperature", 0.95).put("max_tokens", maxTokens)
         return try {
             countRequest()
@@ -211,11 +211,42 @@ class VelvetEngine(private val ctx: Context, private val prefs: SharedPreference
             c.disconnect()
             if (code !in 200..299) {
                 val m = try { JSONObject(text).optJSONObject("error")?.optString("message") } catch (_: Exception) { null }
-                ui.post { onError?.invoke(if (code == 429) "Today's free messages are used up (resets at 1am). Adding \$10 of credit on OpenRouter once raises the limit to 1,000 a day." else "OpenRouter: ${m ?: "error $code"}") }
+                val gone = code == 404 || (m ?: "").contains("free", true) || (m ?: "").contains("not available", true) || (m ?: "").contains("No endpoints", true)
+                ui.post {
+                    onError?.invoke(when {
+                        code == 429 -> "Today's free messages are used up (resets at 1am). Adding \$10 of credit on OpenRouter once raises the limit to 1,000 a day."
+                        code == 402 -> "This model needs a little OpenRouter credit (about 0.1p a message). Add credit on openrouter.ai, or pick a free model in Wallet → Settings."
+                        gone -> "That model isn't available any more. Pick another in Wallet → Settings → Choose model."
+                        else -> "OpenRouter: ${m ?: "error $code"}"
+                    })
+                }
                 null
             } else JSONObject(text).optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")?.optString("content")
         } catch (e: Exception) {
             ui.post { onError?.invoke("Couldn't reach OpenRouter") }; null
+        }
+    }
+
+    class ModelInfo(val id: String, val name: String, val free: Boolean, val inPrice: Double, val outPrice: Double)
+
+    /** OpenRouter's current models (free list changes often, so it's always fetched fresh). */
+    fun listModels(done: (List<ModelInfo>?) -> Unit) {
+        io.execute {
+            val list = try {
+                val c = URL("https://openrouter.ai/api/v1/models").openConnection() as HttpURLConnection
+                c.connectTimeout = 15000; c.readTimeout = 30000
+                val a = JSONObject(c.inputStream.bufferedReader().use { it.readText() }).getJSONArray("data")
+                c.disconnect()
+                (0 until a.length()).mapNotNull { i ->
+                    val m = a.getJSONObject(i)
+                    val pr = m.optJSONObject("pricing")
+                    val inP = pr?.optString("prompt")?.toDoubleOrNull() ?: -1.0
+                    val outP = pr?.optString("completion")?.toDoubleOrNull() ?: -1.0
+                    val text = m.optJSONObject("architecture")?.optString("output_modalities")?.contains("text") ?: true
+                    if (!text) null else ModelInfo(m.getString("id"), m.optString("name", m.getString("id")), m.getString("id").endsWith(":free") || (inP == 0.0 && outP == 0.0), inP, outP)
+                }
+            } catch (e: Exception) { null }
+            ui.post { done(list) }
         }
     }
 
@@ -438,7 +469,8 @@ class VelvetEngine(private val ctx: Context, private val prefs: SharedPreference
     fun clearPendingAvatars() { for (p in VelvetCast.people) charState(p.id).put("avPending", false) }
 
     companion object {
-        const val DEFAULT_MODEL = "cognitivecomputations/dolphin-mistral-24b-venice-edition:free"
+        /** Venice Uncensored. Its free version was retired in July 2026; this is the (very cheap) paid one. */
+        const val DEFAULT_MODEL = "cognitivecomputations/dolphin-mistral-24b-venice-edition"
     }
 }
 
