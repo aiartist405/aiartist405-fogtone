@@ -196,7 +196,7 @@ class VelvetEngine(private val ctx: Context, private val prefs: SharedPreference
         if (key.isBlank()) { ui.post { onError?.invoke("Add your free OpenRouter key in Velvet's settings") }; return null }
         val msgs = JSONArray().put(JSONObject().put("role", "system").put("content", system))
         for ((role, content) in history) msgs.put(JSONObject().put("role", role).put("content", content))
-        val body = JSONObject().put("models", JSONArray((listOf(model) + FALLBACKS).distinct().take(3)))
+        val body = JSONObject().put("models", JSONArray(listOf(model, DEFAULT_MODEL).distinct()))
             .put("messages", msgs).put("temperature", 0.95).put("max_tokens", maxTokens)
         return try {
             countRequest()
@@ -439,7 +439,6 @@ class VelvetEngine(private val ctx: Context, private val prefs: SharedPreference
 
     companion object {
         const val DEFAULT_MODEL = "cognitivecomputations/dolphin-mistral-24b-venice-edition:free"
-        val FALLBACKS = listOf(DEFAULT_MODEL, "venice/uncensored:free", "mistralai/mistral-small-3.2-24b-instruct:free")
     }
 }
 
